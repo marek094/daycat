@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import select
+import sqlite3
 import subprocess
 import time
 
@@ -100,6 +101,24 @@ def test():
     print('Calendar integration tests passed')
 
 
+def test_pomodoros():
+    # Simulate GNOME Pomodoro committing a session while the agenda is open.
+    path = Path.home() / '.local/share/gnome-pomodoro/database.sqlite'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    db.execute('PRAGMA journal_mode=WAL')
+    db.execute('CREATE TABLE entries ("datetime-local-string", "state-name", elapsed)')
+    assert send('watch')['pomodoros'] == []
+    db.execute("INSERT INTO entries VALUES ('2027-01-15T12:15:00', 'pomodoro', 1500)")
+    db.commit()
+    update = receive(lambda data: bool(data.get('pomodoros')))
+    assert update == dict(day='2027-01-15', pomodoros=[dict(start=735, end=760)])
+    assert send('watch', day='2027-01-16')['pomodoros'] == []
+    assert send('watch')['pomodoros'] == update['pomodoros']
+    db.close()
+    print('Pomodoro history updates passed')
+
+
 registry = EDS.SourceRegistry.new_sync(None)
 source = registry.ref_default_calendar()
 assert source.get_uid() == 'system-calendar' and source.get_extension('Calendar').get_backend_name() == 'local'
@@ -108,6 +127,7 @@ with subprocess.Popen(['/usr/bin/python3', 'extension/calendar.py'], stdin=subpr
                       stdout=subprocess.PIPE, bufsize=0) as helper:
     try:
         test()
+        test_pomodoros()
     finally:
         helper.stdin.close()
         helper.wait(timeout=5)

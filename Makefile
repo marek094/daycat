@@ -10,7 +10,7 @@ pack: calendar-deps
 
 calendar-deps:
 	/usr/bin/python3 scripts/calendar_deps.py
-	GI_TYPELIB_PATH="$(CURDIR)/build/typelibs" /usr/bin/python3 -c 'import runpy; runpy.run_path("extension/calendar.py")'
+	GI_TYPELIB_PATH="$(CURDIR)/build/typelibs" PYTHONPATH=extension /usr/bin/python3 -B -c 'import runpy; runpy.run_path("extension/calendar.py")'
 
 test-calendar: calendar-deps
 	bash tests/calendar.sh
@@ -23,6 +23,7 @@ test: pack
 	glib-compile-schemas --strict --targetdir=build/test/schemas extension/schemas
 	G_DEBUG=fatal-warnings GSETTINGS_BACKEND=memory DAYCAT_DIR=build/test gjs -m tests/tasks.js
 	gjs -m tests/timeline.js
+	PYTHONPATH=extension /usr/bin/python3 -B tests/focus.py
 	python3 tests/layout.py
 	unzip -tq $(BUNDLE)
 

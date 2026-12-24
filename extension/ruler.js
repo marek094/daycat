@@ -4,7 +4,7 @@ import PangoCairo from 'gi://PangoCairo';
 import St from 'gi://St';
 
 import {paintInterval} from './colors.js';
-import {HOURS, SPAN, START, STEP, digits, lanes} from './timeline.js';
+import {END, HOURS, SPAN, START, STEP, digits, lanes} from './timeline.js';
 
 const {START: LEFT, CENTER} = Clutter.ActorAlign;
 
@@ -13,6 +13,7 @@ export class Ruler {
     constructor() {
         this._unit = 1;
         this._lanes = [];
+        this._pomodoros = [];
         this.actor = new St.Widget({layout_manager: new Clutter.BinLayout()});
         this.actor.set_text_direction(Clutter.TextDirection.LTR);
         this._scale = new St.DrawingArea({x_expand: true, y_expand: true});
@@ -62,8 +63,9 @@ export class Ruler {
         }
     }
 
-    update(events, selection, today) {
+    update(events, selection, today, pomodoros = []) {
         this._lanes = lanes(events);
+        this._pomodoros = pomodoros;
         this._selected = selection;
         this._today = today;
         this._cat.visible = today;
@@ -93,6 +95,20 @@ export class Ruler {
             font.set_weight(Pango.Weight.SEMIBOLD);
             label.set_font_description(font);
 
+            // Draw focus time below the scale, selection, calendar and cat.
+            for (const {start, end, active} of this._pomodoros) {
+                const left = Math.max(start, START);
+                const right = Math.min(end, END);
+                if (right <= left)
+                    continue;
+                if (active)
+                    cr.setSourceRGBA(0.52, 0, 1, 0.43);
+                else
+                    cr.setSourceRGBA(1, 0, 0, 0.20);
+                cr.rectangle(xAt(left), 0, Math.max(1, xAt(right) - xAt(left)), height);
+                cr.fill();
+            }
+
             if (this._selected) {
                 const {start, end} = this._selected;
                 cr.setSourceRGBA(1, 1, 1, 0.17);
@@ -115,10 +131,12 @@ export class Ruler {
                 if (hour === undefined)
                     break;
 
-                for (let q = 1; q <= 3; q++) {
-                    const tick = Math.round(height * (q === 2 ? 0.32 : 0.18));
-                    cr.setSourceRGBA(1, 1, 1, q === 2 ? 0.72 : 0.54);
-                    cr.rectangle(xAt(hour * 60 + STEP * q), height - tick, unit, tick);
+                for (let minute = 5; minute < 60; minute += 5) {
+                    const quarter = minute % STEP === 0;
+                    const half = minute === 30;
+                    const tick = Math.round(height * (half ? 0.32 : quarter ? 0.18 : 0.09));
+                    cr.setSourceRGBA(1, 1, 1, half ? 0.72 : quarter ? 0.54 : 0.45);
+                    cr.rectangle(xAt(hour * 60 + minute), height - tick, unit, tick);
                     cr.fill();
                 }
 

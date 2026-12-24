@@ -80,9 +80,9 @@ export default class Daycat extends Extension {
     }
 
     _refresh() {
-        const {events, start, end, day} = this._agenda;
+        const {events, pomodoros, start, end, day} = this._agenda;
         const selection = this._button.menu.isOpen ? {start, end} : null;
-        this._ruler.update(events, selection, day === this._day);
+        this._ruler.update(events, selection, day === this._day, pomodoros);
         const remaining = events.filter(event => !event.done).length;
         this._button.accessible_name = `Daycat, ${remaining} remaining on ${day}`;
     }

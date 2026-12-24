@@ -44,6 +44,7 @@ export class Agenda {
         this.start = START;
         this.end = START + STEP;
         this.events = [];
+        this.pomodoros = [];
         const body = column('daycat-agenda');
         menu.box.add_child(body);
         body.add_child(this._header());
@@ -176,6 +177,7 @@ export class Agenda {
         if (this.day !== day) {
             this.day = day;
             this.events = [];
+            this.pomodoros = [];
             this._target = null;
             this._name = 'Loading calendars…';
             this._partial = false;
@@ -200,6 +202,13 @@ export class Agenda {
         }
         if (data.day !== this.day)
             return;
+        if (data.pomodoros) {
+            this.pomodoros = data.pomodoros;
+            if (!data.events) {
+                this._onChange();
+                return;
+            }
+        }
         this._target = data.target;
         this._name = data.name ?? 'No writable default calendar';
         this._partial = data.partial;

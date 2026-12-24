@@ -13,6 +13,7 @@ gi.require_version('ECal', '2.0')
 gi.require_version('EDataServer', '1.2')
 gi.require_version('ICalGLib', '3.0')
 from gi.repository import ECal, EDataServer as EDS, GLib, ICalGLib as ICal
+from pomodoro import Pomodoro
 
 CALENDAR = EDS.SOURCE_EXTENSION_CALENDAR
 UTC = ICal.Timezone.get_utc_timezone()
@@ -203,6 +204,7 @@ def send(message):
 
 def main():
     calendar = Calendar(send)
+    pomodoro = Pomodoro(send)
     loop = GLib.MainLoop()
     buffer = bytearray()
 
@@ -219,7 +221,9 @@ def main():
             reply = {'request': request['request']}
             try:
                 if request['op'] == 'watch':
-                    calendar.watch(date.fromisoformat(request['day']))
+                    day = date.fromisoformat(request['day'])
+                    reply['pomodoros'] = pomodoro.watch(day)
+                    calendar.watch(day)
                 else:
                     reply['saved'] = calendar.change(request)
             except ValueError as exc:

@@ -14,7 +14,7 @@ revision = digest.hexdigest()[:16]
 
 bundle = root / 'build/daycat@local.shell-extension.zip'
 with ZipFile(bundle, 'w', compression=ZIP_DEFLATED) as archive:
-    for name in ['metadata.json', 'stylesheet.css', 'calendar.py']:
+    for name in ['metadata.json', 'stylesheet.css', 'calendar.py', 'pomodoro.py']:
         archive.write(src / name, name)
     for typelib in (root / 'build/typelibs').glob('*.typelib'):
         archive.write(typelib, f'typelibs/{typelib.name}')
