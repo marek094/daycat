@@ -26,6 +26,7 @@ test: pack
 	PYTHONPATH=extension /usr/bin/python3 -B tests/focus.py
 	python3 tests/layout.py
 	unzip -tq $(BUNDLE)
+	unzip -p $(BUNDLE) prefs.js | cmp - extension/prefs.js
 
 install: test
 	gnome-extensions install --print-uuid $(BUNDLE)

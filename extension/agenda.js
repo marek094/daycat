@@ -1,5 +1,6 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
@@ -36,7 +37,7 @@ function column(styleClass) {
 }
 
 export class Agenda {
-    constructor(menu, dir, onChange) {
+    constructor(menu, dir, onChange, uuid) {
         this._store = new TaskStore(dir);
         this._calendar = new Calendar(dir, response => this._receive(response));
         this._menu = menu;
@@ -47,7 +48,7 @@ export class Agenda {
         this.pomodoros = [];
         const body = column('daycat-agenda');
         menu.box.add_child(body);
-        body.add_child(this._header());
+        body.add_child(this._header(uuid));
         body.add_child(this._times());
         body.add_child(this._composer());
 
@@ -74,7 +75,7 @@ export class Agenda {
             global.stage.disconnect(this._revealId);
     }
 
-    _header() {
+    _header(uuid) {
         const bar = new St.BoxLayout({style_class: 'daycat-header'});
         const labels = column('daycat-heading');
         labels.x_expand = true;
@@ -91,7 +92,25 @@ export class Agenda {
         bar.add_child(action('go-previous', 'Previous day', () => this._showDate(this._date.add_days(-1))));
         bar.add_child(action('go-next', 'Next day', () => this._showDate(this._date.add_days(1))));
         bar.add_child(action('x-office-calendar', 'Open GNOME Calendar', () => this._openCalendar()));
+        bar.add_child(action('emblem-system', 'Daycat preferences', () => this._openPreferences(uuid)));
         return bar;
+    }
+
+    _openPreferences(uuid) {
+        // Shell caches hasPrefs at discovery. Ask the preferences service
+        // directly so the gear also works after upgrading a running copy.
+        Gio.DBus.session.call(
+            'org.gnome.Shell.Extensions', '/org/gnome/Shell/Extensions',
+            'org.gnome.Shell.Extensions', 'OpenExtensionPrefs',
+            new GLib.Variant('(ssa{sv})', [uuid, '', {}]),
+            null, Gio.DBusCallFlags.NONE, -1, null, (bus, result) => {
+                try {
+                    bus.call_finish(result);
+                    this._menu.close();
+                } catch {
+                    this._notify('Could not open Daycat preferences.');
+                }
+            });
     }
 
     _openCalendar(event = null) {

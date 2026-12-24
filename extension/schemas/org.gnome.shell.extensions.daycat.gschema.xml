@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
+  <schema id="org.gnome.shell.extensions.daycat.preferences" path="/org/gnome/shell/extensions/daycat/">
+    <key name="tick-position" type="s">
+      <choices>
+        <choice value="bottom"/>
+        <choice value="top"/>
+      </choices>
+      <default>'bottom'</default>
+      <summary>Edge of the ruler for minute ticks</summary>
+    </key>
+  </schema>
   <schema id="org.gnome.shell.extensions.daycat">
     <key name="tasks" type="a(isb)">
       <default>[]</default>

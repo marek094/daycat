@@ -59,3 +59,20 @@ assertEqual([...new TaskStore(dir).completed(day)], ['calendar 2/event 2']);
 assertEqual([...store.completed(tomorrow)], []);
 assertEqual(store.read(tomorrow), edited);
 print('Task storage tests passed');
+
+// Ruler preferences apply to every day and survive creating a new instance.
+const schemas = Gio.SettingsSchemaSource.new_from_directory(
+    dir.get_child('schemas').get_path(), Gio.SettingsSchemaSource.get_default(), false);
+const schema = schemas.lookup('org.gnome.shell.extensions.daycat.preferences', false);
+const ruler = new Gio.Settings({settings_schema: schema});
+const preferences = new Gio.Settings({settings_schema: schema});
+const changes = [];
+ruler.connect('changed::tick-position', () => changes.push(ruler.get_string('tick-position')));
+assertEqual(ruler.get_string('tick-position'), 'bottom');
+assertEqual(schema.get_key('tick-position').range_check(new GLib.Variant('s', 'left')), false);
+assertEqual(preferences.set_string('tick-position', 'top'), true);
+assertEqual(new Gio.Settings({settings_schema: schema}).get_string('tick-position'), 'top');
+preferences.reset('tick-position');
+assertEqual(changes, ['top', 'bottom']);
+assertEqual(store.read(tomorrow), edited);
+print('Ruler preference tests passed');

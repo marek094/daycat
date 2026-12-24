@@ -10,7 +10,8 @@ const {START: LEFT, CENTER} = Clutter.ActorAlign;
 
 // The cat moves at subpixel resolution independently of the painted scale.
 export class Ruler {
-    constructor() {
+    constructor(settings) {
+        this._settings = settings;
         this._unit = 1;
         this._lanes = [];
         this._pomodoros = [];
@@ -19,6 +20,7 @@ export class Ruler {
         this._scale = new St.DrawingArea({x_expand: true, y_expand: true});
         this.actor.add_child(this._scale);
         this._scale.connect('repaint', area => this._draw(area));
+        settings.connectObject('changed::tick-position', () => this._scale.queue_repaint(), this.actor);
 
         this._cat = new St.Label({
             text: '🐈', style_class: 'daycat-cat',
@@ -86,6 +88,9 @@ export class Ruler {
             const unit = this._unit;
             const length = width - unit;
             const xAt = minutes => Math.round((minutes - START) * length / SPAN);
+            // Reflect the layout without inverting glyphs, gradients or the cat.
+            const ticksAtTop = this._settings.get_string('tick-position') === 'top';
+            const yAt = (y, size) => ticksAtTop ? height - y - size : y;
             const hourWidth = length / HOURS.length;
             if (hourWidth < 4 * unit)
                 return;
@@ -118,7 +123,8 @@ export class Ruler {
             if (this._hovered != null) {
                 const left = xAt(this._hovered);
                 cr.setSourceRGBA(1, 1, 1, 0.94);
-                cr.rectangle(left, height - 2 * unit, xAt(this._hovered + STEP) - left, 2 * unit);
+                const bar = 2 * unit;
+                cr.rectangle(left, yAt(height - bar, bar), xAt(this._hovered + STEP) - left, bar);
                 cr.fill();
             }
 
@@ -136,7 +142,7 @@ export class Ruler {
                     const half = minute === 30;
                     const tick = Math.round(height * (half ? 0.32 : quarter ? 0.18 : 0.09));
                     cr.setSourceRGBA(1, 1, 1, half ? 0.72 : quarter ? 0.54 : 0.45);
-                    cr.rectangle(xAt(hour * 60 + minute), height - tick, unit, tick);
+                    cr.rectangle(xAt(hour * 60 + minute), yAt(height - tick, tick), unit, tick);
                     cr.fill();
                 }
 
@@ -145,7 +151,7 @@ export class Ruler {
                 const current = this._today && !this._now?.resting && hour === this._now?.hour;
                 label.set_text(digits(hour), -1);
                 const [w, h] = label.get_pixel_size();
-                const y = Math.round((height * 0.44 - h) / 2);
+                const y = yAt(Math.round((height * 0.44 - h) / 2), h);
                 let labelX = x + 4 * unit;
                 const radius = Math.ceil(this._cat.width / 2);
                 if (this._today && labelX < this._pixel + radius &&
@@ -164,19 +170,19 @@ export class Ruler {
                 cr.moveTo(labelX, y);
                 PangoCairo.show_layout(cr, label);
             }
-            this._drawEvents(cr, xAt, height);
+            this._drawEvents(cr, xAt, yAt, height);
         } finally {
             cr.$dispose();
         }
     }
 
-    _drawEvents(cr, xAt, height) {
+    _drawEvents(cr, xAt, yAt, height) {
         const unit = this._unit;
         const top = Math.round(height * 0.44);
         const pitch = Math.min(6 * unit, (height * 0.38) / this._lanes.length);
         const thickness = Math.max(1, Math.floor(pitch - (pitch >= 3 ? unit : 0)));
         this._lanes.forEach((lane, index) => {
-            const y = top + Math.floor(index * pitch);
+            const y = yAt(top + Math.floor(index * pitch), thickness + unit);
             for (const event of lane) {
                 const {start, end} = event;
                 const x = xAt(start);

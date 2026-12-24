@@ -15,7 +15,8 @@ export default class Daycat extends Extension {
     enable() {
         this._button = new PanelMenu.Button(0.5, 'Daycat');
         this._button.add_style_class_name('daycat-button');
-        this._ruler = new Ruler();
+        // A live upgrade can still have the previous version's metadata.
+        this._ruler = new Ruler(this.getSettings('org.gnome.shell.extensions.daycat.preferences'));
         this._button.add_child(this._ruler.actor);
         this._button.connect('motion-event', (_actor, event) => {
             this._ruler.hover(this._slotAt(event));
@@ -27,7 +28,7 @@ export default class Daycat extends Extension {
         });
 
         const {menu} = this._button;
-        this._agenda = new Agenda(menu, this.dir, () => this._refresh());
+        this._agenda = new Agenda(menu, this.dir, () => this._refresh(), this.uuid);
         // Capture a new quarter before the menu manager handles outside clicks.
         menu.actor.connect('captured-event', (_actor, event) => {
             if (event.type() === Clutter.EventType.BUTTON_PRESS ||

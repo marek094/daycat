@@ -7,7 +7,8 @@ A daily timeline for the GNOME Shell top bar.
 ## Features
 
 - A cat tracks the time from 07:00 to 22:00.
-- Read five-minute ticks and click to schedule in 15-minute steps.
+- Click to schedule in 15-minute steps.
+- Place five-minute ticks at the top or bottom under **⚙ → Tick position**.
 - GNOME Calendar events sync live and stack when they overlap.
 - Check off events without changing your calendar.
 - GNOME Pomodoro sessions appear purple while active and red afterward.
@@ -25,3 +26,13 @@ cd daycat
 Follow any first-run instructions. Rerun `./restart.sh` after updating.
 
 With Dash to Panel, set **Center box → Monitor Center** and move **Date menu** to the right.
+
+### Outlook.com calendars on Ubuntu 26.04
+
+If your Outlook.com calendar is missing from GNOME Calendar even with **Calendar** enabled under **Settings → Online Accounts → Microsoft 365**, install the Microsoft 365 backend for Evolution Data Server.
+
+```sh
+sudo apt install evolution-ews-core
+```
+
+Log out of GNOME and back in, then open GNOME Calendar. Once your events sync, they’ll also appear in Daycat.
