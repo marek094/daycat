@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
@@ -6,11 +7,12 @@ import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/a
 import {CheckBox} from 'resource:///org/gnome/shell/ui/checkBox.js';
 import * as ShellEntry from 'resource:///org/gnome/shell/ui/shellEntry.js';
 
-import {MAX_LENGTH} from './tasks.js';
-import {FIRST, HOURS, LAST, dayKey, digits} from './timeline.js';
+import {Calendar} from './calendar.js';
+import {colorEvents, paintInterval} from './colors.js';
+import {MAX_LENGTH, TaskStore} from './tasks.js';
+import {END, SPAN, START, STEP, dayKey, overlaps, quarter, time} from './timeline.js';
 
 const {CENTER} = Clutter.ActorAlign;
-const time = hour => `${digits(hour)}:00`;
 
 function action(icon, name, onClick) {
     const button = new St.Button({
@@ -24,18 +26,28 @@ function action(icon, name, onClick) {
     return button;
 }
 
+function enable(button, enabled) {
+    button.reactive = button.can_focus = enabled;
+    button.opacity = enabled ? 255 : 70;
+}
+
 function column(styleClass) {
     return new St.BoxLayout({style_class: styleClass, orientation: Clutter.Orientation.VERTICAL});
 }
 
 export class Agenda {
-    constructor(menu, store, onChange) {
-        this._store = store;
+    constructor(menu, dir, onChange) {
+        this._store = new TaskStore(dir);
+        this._calendar = new Calendar(dir, response => this._receive(response));
         this._menu = menu;
         this._onChange = onChange;
+        this.start = START;
+        this.end = START + STEP;
+        this.events = [];
         const body = column('daycat-agenda');
         menu.box.add_child(body);
         body.add_child(this._header());
+        body.add_child(this._times());
         body.add_child(this._composer());
 
         this._rows = column('daycat-rows');
@@ -46,17 +58,19 @@ export class Agenda {
             overlay_scrollbars: true,
         });
         body.add_child(this._scroll);
-        this._scroll.connect('destroy', () => {
-            if (this._revealId)
-                global.stage.disconnect(this._revealId);
-        });
         this._notice = new St.BoxLayout({style_class: 'daycat-notice', visible: false});
         this._message = new St.Label({x_expand: true, y_align: CENTER});
         this._undo = new St.Button({label: 'Undo', can_focus: true, style_class: 'daycat-action'});
-        this._undo.connect('clicked', () => this._save([...this.tasks, this._deleted]));
+        this._undo.connect('clicked', () => this._restore());
         this._notice.add_child(this._message);
         this._notice.add_child(this._undo);
         body.add_child(this._notice);
+    }
+
+    destroy() {
+        this._calendar.stop();
+        if (this._revealId)
+            global.stage.disconnect(this._revealId);
     }
 
     _header() {
@@ -64,7 +78,7 @@ export class Agenda {
         const labels = column('daycat-heading');
         labels.x_expand = true;
         this._title = new St.Label({style_class: 'daycat-title'});
-        this._summary = new St.Label({style_class: 'daycat-summary', opacity: 180});
+        this._summary = new St.Label({style_class: 'daycat-summary', opacity: 185});
         labels.add_child(this._title);
         labels.add_child(this._summary);
         bar.add_child(labels);
@@ -75,28 +89,53 @@ export class Agenda {
         bar.add_child(this._todayButton);
         bar.add_child(action('go-previous', 'Previous day', () => this._showDate(this._date.add_days(-1))));
         bar.add_child(action('go-next', 'Next day', () => this._showDate(this._date.add_days(1))));
+        bar.add_child(action('x-office-calendar', 'Open GNOME Calendar', () => this._openCalendar()));
         return bar;
+    }
+
+    _openCalendar(event = null) {
+        const args = event
+            ? ['--uuid', JSON.parse(event.id).filter(Boolean).join(':')]
+            : ['--date', this.day];
+        try {
+            Gio.Subprocess.new(['gnome-calendar', ...args], Gio.SubprocessFlags.NONE);
+            this._menu.close();
+        } catch {
+            this._notify('Could not open GNOME Calendar.');
+        }
+    }
+
+    _times() {
+        const row = new St.BoxLayout({style_class: 'daycat-times'});
+        const picker = (name, adjust) => {
+            row.add_child(new St.Label({text: name, y_align: CENTER, opacity: 190}));
+            const box = new St.BoxLayout({style_class: 'daycat-picker', x_expand: true});
+            const prev = action('go-previous', `${name} 15 minutes earlier`, () => adjust(-STEP));
+            const label = new St.Label({
+                style_class: 'daycat-time', x_expand: true, x_align: CENTER, y_align: CENTER,
+            });
+            const next = action('go-next', `${name} 15 minutes later`, () => adjust(STEP));
+            box.add_child(prev);
+            box.add_child(label);
+            box.add_child(next);
+            row.add_child(box);
+            return {prev, label, next};
+        };
+        this._from = picker('Start', delta => this.select(this.start + delta));
+        this._until = picker('End', delta => this.select(this.start, false, this.end + delta));
+        return row;
     }
 
     _composer() {
         const row = new St.BoxLayout({style_class: 'daycat-composer'});
-        const picker = new St.BoxLayout({style_class: 'daycat-picker'});
-        this._earlier = action('go-previous', 'Earlier hour', () => this.selectHour(this.hour - 1));
-        this._later = action('go-next', 'Later hour', () => this.selectHour(this.hour + 1));
-        this._time = new St.Label({style_class: 'daycat-time', y_align: CENTER});
-        picker.add_child(this._earlier);
-        picker.add_child(this._time);
-        picker.add_child(this._later);
-        row.add_child(picker);
-
         this._entry = new St.Entry({
-            style_class: 'daycat-entry', x_expand: true, can_focus: true, hint_text: 'Add a task…',
+            style_class: 'daycat-entry', x_expand: true, can_focus: true, hint_text: 'Add an event…',
         });
         ShellEntry.addContextMenu(this._entry);
         this._entry.clutter_text.max_length = MAX_LENGTH;
         this._entry.clutter_text.connect('activate', () => this._submit());
         row.add_child(this._entry);
-        this._submitButton = action('list-add', 'Add task', () => this._submit());
+        this._submitButton = action('list-add', 'Add event', () => this._submit());
         this._submitButton.add_style_class_name('daycat-submit');
         row.add_child(this._submitButton);
         this._cancel = action('window-close', 'Cancel edit', () => this._edit(null));
@@ -105,57 +144,100 @@ export class Agenda {
     }
 
     newDay(date) {
-        const follow = this._menu.isOpen && this.day === dayKey(this._today);
+        const follow = !this._menu.isOpen || (this.day === dayKey(this._today) &&
+            !this._entry.text && !this._editing);
         this._today = date;
-        if (follow && !this._entry.text && !this._editing)
+        if (follow)
             this._showDate(date);
-        else if (this._menu.isOpen)
+        else
             this._updateHeader();
     }
 
-    open(hour) {
-        this.hour = hour;
-        this._anchor(hour);
+    open(start) {
+        this.start = start;
+        this._anchor();
         this._showDate(this._today);
     }
 
-    _anchor(hour) {
-        this._menu.setSourceAlignment((hour - FIRST + 0.5) / HOURS.length);
+    close() {
+        if (this.day !== dayKey(this._today))
+            this._showDate(this._today);
+        else
+            this._onChange();
+    }
+
+    _anchor() {
+        this._menu.setSourceAlignment((this.start - START + STEP / 2) / SPAN);
     }
 
     _showDate(date) {
+        const day = dayKey(date);
         this._date = date;
-        this.day = dayKey(date);
-        this.tasks = this._store.read(this.day);
+        if (this.day !== day) {
+            this.day = day;
+            this.events = [];
+            this._target = null;
+            this._name = 'Loading calendars…';
+            this._partial = false;
+        }
+        this._local = this._store.read(day).map(task => ({
+            ...task, start: task.hour * 60, end: (task.hour + 1) * 60,
+        }));
         this._notice.hide();
         this._render();
         this._scroll.vadjustment.value = 0;
         this._edit(null);
+        this._calendar.send({op: 'watch', day});
     }
 
-    selectHour(hour, fromPanel = false) {
-        if (hour < FIRST || hour > LAST)
+    _receive(data) {
+        if (!data.day && data.error) {
+            this._target = null;
+            this._name = 'Calendar unavailable';
+            this._updateHeader();
+            this._notify(data.error);
             return;
-        this.hour = hour;
-        this._time.text = time(hour);
-        this._entry.accessible_name = `Task at ${time(hour)}`;
-        for (const [button, enabled] of [[this._earlier, hour > FIRST], [this._later, hour < LAST]]) {
-            button.reactive = button.can_focus = enabled;
-            button.opacity = enabled ? 255 : 70;
         }
-        // Keep the popup still when using its own previous/next buttons.
+        if (data.day !== this.day)
+            return;
+        this._target = data.target;
+        this._name = data.name ?? 'No writable default calendar';
+        this._partial = data.partial;
+        const done = this._store.completed(this.day);
+        this.events = colorEvents(data.events);
+        for (const event of this.events)
+            event.done = done.has(event.id);
+        this._render();
+        if (this._menu.isOpen && data.request)
+            this._reveal(this.tasks.find(task => overlaps(task, this.start)));
+    }
+
+    select(start, fromPanel = false, end = start + this.end - this.start) {
+        if (start < START || start >= END || end <= start)
+            return;
+        this.start = start;
+        this.end = Math.min(end, END);
+        this._from.label.text = time(this.start);
+        this._until.label.text = time(this.end);
+        this._entry.accessible_name = `Event from ${time(start)} to ${time(this.end)}`;
+        enable(this._from.prev, start > START);
+        enable(this._from.next, start < END - STEP);
+        enable(this._until.prev, this.end > start + STEP);
+        enable(this._until.next, this.end < END);
         if (fromPanel)
-            this._anchor(hour);
-        this._highlightHour();
-        this._reveal(this.tasks.find(task => task.hour === hour));
-        this._entry.grab_key_focus();
+            this._anchor();
+        this._highlight();
+        if (this._menu.isOpen) {
+            this._reveal(this.tasks.find(task => overlaps(task, start)));
+            this._entry.grab_key_focus();
+        }
         this._onChange();
     }
 
-    _highlightHour() {
+    _highlight() {
         this._rows.get_children().forEach((row, i) => {
             const label = row.get_first_child();
-            if (this.tasks[i].hour === this.hour)
+            if (overlaps(this.tasks[i], this.start))
                 label.add_style_pseudo_class('selected');
             else
                 label.remove_style_pseudo_class('selected');
@@ -163,7 +245,6 @@ export class Agenda {
     }
 
     _reveal(task) {
-        // The popup and the new rows both need their final allocations.
         if (this._revealId)
             global.stage.disconnect(this._revealId);
         this._revealId = 0;
@@ -182,48 +263,120 @@ export class Agenda {
         this._editing = task;
         this._cancel.visible = !!task;
         this._submitButton.child.icon_name = task ? 'object-select-symbolic' : 'list-add-symbolic';
-        this._submitButton.accessible_name = task ? 'Save changes' : 'Add task';
+        this._submitButton.accessible_name = task ? 'Save changes' : 'Add event';
         this._entry.text = task?.text ?? '';
-        this.selectHour(task?.hour ?? this.hour);
+        this.select(task?.start ?? this.start, false, task?.end ?? this.start + STEP);
         this._entry.clutter_text.set_cursor_position(-1);
+        this._updateHeader();
     }
 
     _submit() {
         const text = this._entry.text.trim();
-        if (!text) {
+        if (!text || this._busy || !this._submitButton.reactive) {
             this._entry.grab_key_focus();
             return;
         }
-        const task = {hour: this.hour, text, done: this._editing?.done ?? false};
-        const tasks = this._editing
-            ? this.tasks.map(item => item === this._editing ? task : item)
-            : [...this.tasks, task];
-        if (this._save(tasks)) {
+        const task = this._editing;
+        const command = {
+            op: task?.id ? 'edit' : 'create', id: task?.id, version: task?.version,
+            target: this._target, start: this.start, end: this.end, text,
+        };
+        this._change(command, saved => {
+            this._notice.hide();
+            if (task && !task.id) {
+                try {
+                    if (task.done) {
+                        this._store.setDone(this.day, saved, true);
+                        const event = this.events.find(item => item.id === saved);
+                        if (event)
+                            event.done = true;
+                    }
+                    this._saveLocal(this._local.filter(t => t !== task));
+                } catch {
+                    this._notify('Event saved. The local task was kept.');
+                }
+            }
             this._edit(null);
-            this._reveal(task);
+            this._reveal(this.tasks.find(t => t.id === saved));
+        });
+    }
+
+    _change(command, success) {
+        if (this._busy)
+            return;
+        this._busy = true;
+        this._entry.clutter_text.editable = false;
+        this._updateHeader();
+        const day = this.day;
+        this._calendar.send({...command, day}, response => {
+            this._busy = false;
+            this._entry.clutter_text.editable = true;
+            this._updateHeader();
+            if (day !== this.day)
+                return;
+            if (response.error)
+                this._notify(response.error);
+            else
+                success(response.saved);
+        });
+    }
+
+    _saveLocal(tasks) {
+        this._store.write(this.day, tasks);
+        this._local = tasks;
+        this._render();
+    }
+
+    _check(task) {
+        try {
+            if (task.id)
+                this._store.setDone(this.day, task.id, !task.done);
+            else
+                this._store.write(this.day, this._local.map(item =>
+                    item === task ? {...task, done: !task.done} : item));
+            task.done = !task.done;
+        } catch {
+            this._notify('Could not save your checkmark.');
+        }
+        this._render();
+    }
+
+    _delete(task) {
+        const deleted = () => {
+            this._deleted = task;
+            if (this._editing === task || (task.id && this._editing?.id === task.id))
+                this._edit(null);
+            this._notify(task.id ? 'Event deleted from Calendar' : 'Local task deleted', true);
+        };
+        if (task.id) {
+            this._change({op: 'delete', id: task.id, version: task.version}, deleted);
+        } else {
+            try {
+                this._saveLocal(this._local.filter(t => t !== task));
+                deleted();
+            } catch {
+                this._notify('Could not delete the local task.');
+            }
         }
     }
 
-    _save(tasks, deleted = null) {
-        tasks.sort((a, b) => a.hour - b.hour);
-        try {
-            this._store.write(this.day, tasks);
-        } catch (error) {
-            console.error('Daycat failed to save tasks', error);
-            this._message.text = 'Could not save your changes.';
-            this._undo.hide();
-            this._notice.show();
-            this._render();
-            return false;
+    _restore() {
+        if (this._deleted.id)
+            this._change({op: 'undo'}, () => this._notice.hide());
+        else if (this._deleted) {
+            try {
+                this._saveLocal([...this._local, this._deleted]);
+                this._notice.hide();
+            } catch {
+                this._notify('Could not restore the local task.', true);
+            }
         }
-        this.tasks = tasks;
-        this._deleted = deleted;
-        this._message.text = 'Task deleted';
-        this._undo.show();
-        this._notice.visible = !!deleted;
-        this._render();
-        this._onChange();
-        return true;
+    }
+
+    _notify(text, undo = false) {
+        this._message.text = text;
+        this._undo.visible = undo;
+        this._notice.show();
     }
 
     _updateHeader() {
@@ -233,12 +386,14 @@ export class Agenda {
             this._title.text += this._date.format(', %Y');
         this._todayButton.visible = !today;
         const done = this.tasks.filter(task => task.done).length;
-        this._summary.text = this.tasks.length
-            ? `${done} of ${this.tasks.length} completed`
-            : 'No tasks yet';
+        const count = this.tasks.length ? `${done} of ${this.tasks.length} done` : 'No events';
+        const calendar = this._editing && !this._editing.id ? `Move to ${this._name}` : this._name;
+        this._summary.text = this._partial ? `${calendar} · Some calendars unavailable` : `${calendar} · ${count}`;
+        enable(this._submitButton, !this._busy && !!(this._editing?.id || this._target));
     }
 
     _render() {
+        this.tasks = [...this.events, ...this._local].sort((a, b) => a.start - b.start);
         this._updateHeader();
         const focus = global.stage.get_key_focus();
         if (focus && this._rows.contains(focus))
@@ -247,38 +402,54 @@ export class Agenda {
         this._scroll.visible = this.tasks.length > 0;
         for (const task of this.tasks)
             this._rows.add_child(this._taskRow(task));
-        this._highlightHour();
+        this._highlight();
+        this._onChange();
     }
 
     _taskRow(task) {
         const row = new St.BoxLayout({style_class: 'daycat-row'});
+        const range = `${time(task.start)}–${time(task.end)}`;
+        const content = column('daycat-range');
+        content.add_child(new St.Label({text: range, x_align: CENTER}));
+        if (task.id) {
+            const strip = new St.DrawingArea({style_class: 'daycat-strip'});
+            strip.connect('repaint', area => {
+                const cr = area.get_context();
+                try {
+                    const [width, height] = area.get_surface_size();
+                    const unit = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+                    paintInterval(cr, task, 0, 0, width, height, unit);
+                } finally {
+                    cr.$dispose();
+                }
+            });
+            content.add_child(strip);
+        }
         const when = new St.Button({
-            label: time(task.hour), style_class: 'daycat-action daycat-when',
+            child: content, accessible_name: range, style_class: 'daycat-action daycat-when',
             can_focus: true, y_align: CENTER,
         });
-        when.connect('clicked', () => this.selectHour(task.hour));
+        when.connect('clicked', () => this.select(quarter(task.start)));
         row.add_child(when);
 
-        const check = new CheckBox(task.text);
+        const check = new CheckBox(task.id ? task.text : `Local · ${task.text}`);
         check.x_expand = true;
         check.y_align = CENTER;
         check.checked = task.done;
         check.getLabelActor().opacity = task.done ? 150 : 255;
         check.add_style_class_name('daycat-check');
         check.getLabelActor().clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
-        check.connect('clicked', () => {
-            const changed = {...task, done: !task.done};
-            if (this._save(this.tasks.map(item => item === task ? changed : item)) &&
-                this._editing === task)
-                this._editing = changed;
-        });
+        check.connect('clicked', () => this._check(task));
         row.add_child(check);
-        row.add_child(action('document-edit', 'Edit task', () => this._edit(task)));
-        row.add_child(action('edit-delete', 'Delete task', () => {
-            if (this._save(this.tasks.filter(item => item !== task), task) &&
-                this._editing === task)
-                this._edit(null);
-        }));
+        if (task.id)
+            row.add_child(action('x-office-calendar', 'Open event in Calendar', () => this._openCalendar(task)));
+        // Existing personal notes only leave the local store on explicit save.
+        if (task.version || !task.id) {
+            row.add_child(task.id
+                ? action('document-edit', 'Edit event', () => this._edit(task))
+                : action('x-office-calendar', 'Move to GNOME Calendar', () => this._edit(task)));
+            row.add_child(action('edit-delete', 'Delete', () => this._delete(task)));
+        }
         for (const button of row.get_children()) {
             button.connect('key-focus-in', () =>
                 ensureActorVisibleInScrollView(this._scroll, row));

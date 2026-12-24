@@ -1,7 +1,7 @@
 {
   "uuid": "daycat@local",
   "name": "Daycat",
-  "description": "A 07:00–21:00 ruler with quarter-hour ticks, a moving cat and daily checklists in the center box of the GNOME panel.",
+  "description": "A panel ruler with GNOME Calendar intervals, quarter-hour scheduling and a cat tracking local time.",
   "shell-version": ["50"],
-  "version": 2
+  "version": 3
 }

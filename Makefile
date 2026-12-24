@@ -1,12 +1,19 @@
 UUID := daycat@local
 BUNDLE := build/$(UUID).shell-extension.zip
 
-.PHONY: pack test install
+.PHONY: pack test install calendar-deps test-calendar
 
-pack:
+pack: calendar-deps
 	mkdir -p build
 	glib-compile-schemas --strict --dry-run extension/schemas
 	python3 scripts/pack.py
+
+calendar-deps:
+	/usr/bin/python3 scripts/calendar_deps.py
+	GI_TYPELIB_PATH="$(CURDIR)/build/typelibs" /usr/bin/python3 -c 'import runpy; runpy.run_path("extension/calendar.py")'
+
+test-calendar: calendar-deps
+	bash tests/calendar.sh
 
 test: pack
 	bash -n restart.sh

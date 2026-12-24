@@ -49,7 +49,7 @@ if gnome-extensions list --active | grep -Fxq "$uuid"; then
 fi
 
 gnome-extensions install --force "$bundle"
-if [[ $(cat "$installed/revision") != "$revision" ||
+if [[ $(cat "$installed/revision") != "$revision" || ! -f $installed/calendar.py ||
       ! -f $installed/app/$revision/extension.js || ! -f $installed/schemas/gschemas.compiled ]]; then
     echo 'Could not verify the installed Daycat files.' >&2
     exit 1

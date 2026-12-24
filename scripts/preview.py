@@ -72,6 +72,7 @@ def preview(devkit):
     if target.exists():
         shutil.rmtree(target)
     shutil.copytree(SOURCE, target)
+    shutil.copytree(ROOT / 'build/typelibs', target / 'typelibs')
     subprocess.run(['glib-compile-schemas', '--strict', target / 'schemas'], check=True)
     shell = subprocess.Popen(['gnome-shell', '--wayland', '--no-x11', '--devkit',
                               '--wayland-display', 'daycat-preview'], stdout=sys.stderr)

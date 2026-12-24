@@ -31,6 +31,20 @@ export class TaskStore {
             .map(([hour, text, done]) => ({hour, text, done}));
     }
 
+    completed(day) {
+        return new Set(this._forDay(day).get_strv('completed'));
+    }
+
+    setDone(day, id, done) {
+        const ids = this.completed(day);
+        if (done)
+            ids.add(id);
+        else
+            ids.delete(id);
+        if (!this._forDay(day).set_strv('completed', [...ids]))
+            throw new Error('Could not save completion');
+    }
+
     write(day, tasks) {
         const rows = tasks.map(({hour, text, done}) => {
             if (!Number.isInteger(hour) || hour < FIRST || hour > LAST ||

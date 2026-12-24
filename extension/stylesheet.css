@@ -3,22 +3,24 @@
 #panel .panel-button.daycat-button:hover,
 #panel .panel-button.daycat-button:active {
     background-color: transparent;
+    -minimum-hpadding: 0px;
+    -natural-hpadding: 0px;
     border: none;
     box-shadow: none;
 }
 
 .daycat-cat {
     font-family: "Noto Color Emoji";
-    font-size: 17px;
+    font-size: 26px;
     font-weight: normal;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
 }
 
 /* Reuse the Shell theme's menu, entry and checkbox colours. */
 .daycat-agenda {
-    width: 400px;
+    width: 444px;
     padding: 8px 12px;
-    spacing: 14px;
+    spacing: 12px;
 }
 
 .daycat-header { spacing: 4px; }
@@ -43,6 +45,7 @@
     background-color: rgba(150, 155, 165, 0.3);
 }
 
+.daycat-times { spacing: 12px; }
 .daycat-composer { spacing: 8px; }
 
 .daycat-picker {
@@ -50,7 +53,7 @@
     border-radius: 10px;
 }
 
-.daycat-picker .daycat-action { padding: 7px 4px; }
+.daycat-picker .daycat-action { padding: 7px; }
 .daycat-time { font-weight: bold; }
 .daycat-entry { padding: 8px 10px; border-radius: 10px; }
 
@@ -68,7 +71,9 @@
 .daycat-rows { spacing: 4px; }
 .daycat-row { spacing: 4px; padding: 4px 0; }
 .daycat-row:hover { background-color: rgba(150, 155, 165, 0.1); border-radius: 10px; }
-.daycat-row .daycat-when { font-size: 0.92em; padding: 6px; margin-right: 4px; }
+.daycat-row .daycat-when { font-size: 0.92em; width: 86px; padding: 6px; margin-right: 4px; }
+.daycat-range { spacing: 3px; }
+.daycat-strip { height: 3px; }
 .daycat-row .daycat-when:selected { background-color: rgba(235, 165, 64, 0.21); }
 .daycat-row .daycat-action StIcon { icon-size: 14px; }
 .daycat-notice { padding: 0 6px; }

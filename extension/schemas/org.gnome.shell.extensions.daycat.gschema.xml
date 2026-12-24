@@ -6,5 +6,9 @@
       <summary>Tasks for one local day</summary>
       <description>Each task contains its hour, title and completion state, in list order.</description>
     </key>
+    <key name="completed" type="as">
+      <default>[]</default>
+      <summary>Calendar event IDs checked off locally for this date</summary>
+    </key>
   </schema>
 </schemalist>
