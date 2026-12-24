@@ -1,0 +1,132 @@
+/* Each hour has its own hover and selected state. */
+#panel .panel-button.daycat-button:hover,
+#panel .panel-button.daycat-button:active {
+    background-color: transparent;
+    box-shadow: none;
+}
+
+.daycat-strip {
+    spacing: 4px;
+}
+
+.daycat-cell {
+    height: 20px;
+    background-color: rgba(15, 33, 54, 0.52);
+    border: 1px solid rgba(255, 255, 255, 0.26);
+    border-radius: 6px;
+    color: #ffffff;
+    transition-duration: 120ms;
+}
+
+.daycat-cell.daycat-past {
+    color: rgba(255, 255, 255, 0.78);
+    background-color: rgba(17, 34, 52, 0.32);
+    border-color: rgba(255, 255, 255, 0.13);
+}
+
+.daycat-cell:hover,
+.daycat-cell.daycat-selected {
+    color: white;
+    background-color: rgba(23, 52, 80, 0.8);
+    border-color: #ffffff;
+}
+
+.daycat-cell.daycat-current {
+    color: #483017;
+    background-color: #ffe3a3;
+    border-color: #fff0c7;
+}
+
+.daycat-cell.daycat-current:hover,
+.daycat-cell.daycat-current.daycat-selected {
+    background-color: #ffedc5;
+    border-color: white;
+}
+
+.daycat-number {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.daycat-current .daycat-number,
+.daycat-resting .daycat-number {
+    margin-left: 5px;
+}
+
+.daycat-cat {
+    font-family: "Noto Color Emoji";
+    font-size: 16px;
+    font-weight: normal;
+}
+
+.daycat-mark {
+    width: 14px;
+    height: 3px;
+    border-radius: 2px;
+    margin-bottom: 1px;
+}
+
+.daycat-mark.daycat-pending { background-color: #ffda84; }
+.daycat-mark.daycat-done { background-color: #80f3ce; }
+.daycat-mark.daycat-offset { margin-left: 6px; }
+.daycat-current .daycat-pending { background-color: #a74d12; }
+.daycat-current .daycat-done { background-color: #127653; }
+
+/* Reuse the Shell theme's menu, entry and checkbox colours. */
+.daycat-agenda {
+    width: 400px;
+    padding: 8px 12px;
+    spacing: 14px;
+}
+
+.daycat-header { spacing: 4px; }
+.daycat-heading { spacing: 2px; }
+.daycat-title { font-size: 1.28em; font-weight: bold; }
+.daycat-summary { font-size: 0.92em; }
+
+.daycat-action {
+    border-radius: 9px;
+    padding: 7px;
+    font-weight: 600;
+}
+
+.daycat-action:hover,
+.daycat-action:focus,
+.daycat-when:hover,
+.daycat-when:focus {
+    background-color: rgba(150, 155, 165, 0.18);
+}
+
+.daycat-action:active {
+    background-color: rgba(150, 155, 165, 0.3);
+}
+
+.daycat-composer { spacing: 8px; }
+
+.daycat-picker {
+    background-color: rgba(150, 155, 165, 0.14);
+    border-radius: 10px;
+}
+
+.daycat-picker .daycat-action { padding: 7px 4px; }
+.daycat-time { font-weight: bold; }
+.daycat-entry { padding: 8px 10px; border-radius: 10px; }
+
+.daycat-submit {
+    background-color: #ffda84;
+    color: #392613;
+    padding: 10px;
+}
+
+.daycat-submit:hover, .daycat-submit:focus {
+    background-color: #ffedbf;
+}
+
+.daycat-scroll { max-height: 340px; }
+.daycat-rows { spacing: 4px; }
+.daycat-row { spacing: 4px; padding: 4px 0; }
+.daycat-row:hover { background-color: rgba(150, 155, 165, 0.1); border-radius: 10px; }
+.daycat-row .daycat-when { font-size: 0.92em; padding: 6px; margin-right: 4px; }
+.daycat-row .daycat-when:selected { background-color: rgba(235, 165, 64, 0.21); }
+.daycat-row .daycat-action StIcon { icon-size: 14px; }
+.daycat-notice { padding: 0 6px; }

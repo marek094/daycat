@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.daycat">
+    <key name="tasks" type="a(isb)">
+      <default>[]</default>
+      <summary>Tasks for one local day</summary>
+      <description>Each task contains its hour, title and completion state, in list order.</description>
+    </key>
+  </schema>
+</schemalist>

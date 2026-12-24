@@ -1,0 +1,55 @@
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+
+import {TaskStore} from '../extension/tasks.js';
+
+if (GLib.getenv('GSETTINGS_BACKEND') !== 'memory')
+    throw new Error('Run task tests with GSETTINGS_BACKEND=memory');
+
+function assertEqual(actual, expected) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected))
+        throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+
+function assertThrows(fn) {
+    try {
+        fn();
+    } catch (error) {
+        return;
+    }
+    throw new Error('Expected invalid input to be rejected');
+}
+
+const dir = Gio.File.new_for_path(GLib.getenv('DAYCAT_DIR') ?? './extension');
+const store = new TaskStore(dir);
+const day = '2028-02-29';
+const tomorrow = '2028-03-01';
+const tasks = [
+    {hour: 7, text: 'Breakfast & coffee', done: true},
+    {hour: 7, text: 'Feed the cat', done: false},
+    {hour: 21, text: '🐈'.repeat(256), done: false},
+];
+
+assertEqual(store.read(day), []);
+store.write(day, tasks);
+assertEqual(new TaskStore(dir).read(day), tasks);
+assertEqual(store.read(tomorrow), []);
+const edited = store.read(day);
+edited[0].done = false;
+edited.pop();
+assertEqual(store.read(day), tasks);
+store.write(tomorrow, edited);
+
+for (const invalid of [
+    {hour: 6}, {hour: 22}, {hour: 7.5}, {done: 1},
+    {text: ' '}, {text: 'x\0y'}, {text: '🐈'.repeat(257)},
+]) {
+    assertThrows(() => store.write(day, [edited[0], {...tasks[0], ...invalid}]));
+    assertEqual(store.read(day), tasks);
+}
+assertThrows(() => store.read('2027-02-29'));
+assertThrows(() => store.write('2028/03/01', tasks));
+store.write(day, []);
+assertEqual(store.read(day), []);
+assertEqual(store.read(tomorrow), edited);
+print('Task storage tests passed');
