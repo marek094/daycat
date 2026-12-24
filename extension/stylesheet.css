@@ -1,76 +1,18 @@
-/* Each hour has its own hover and selected state. */
+/* Leave the panel visible through the ruler, even with its agenda open. */
+#panel .panel-button.daycat-button,
 #panel .panel-button.daycat-button:hover,
 #panel .panel-button.daycat-button:active {
     background-color: transparent;
+    border: none;
     box-shadow: none;
-}
-
-.daycat-strip {
-    spacing: 4px;
-}
-
-.daycat-cell {
-    height: 20px;
-    background-color: rgba(15, 33, 54, 0.52);
-    border: 1px solid rgba(255, 255, 255, 0.26);
-    border-radius: 6px;
-    color: #ffffff;
-    transition-duration: 120ms;
-}
-
-.daycat-cell.daycat-past {
-    color: rgba(255, 255, 255, 0.78);
-    background-color: rgba(17, 34, 52, 0.32);
-    border-color: rgba(255, 255, 255, 0.13);
-}
-
-.daycat-cell:hover,
-.daycat-cell.daycat-selected {
-    color: white;
-    background-color: rgba(23, 52, 80, 0.8);
-    border-color: #ffffff;
-}
-
-.daycat-cell.daycat-current {
-    color: #483017;
-    background-color: #ffe3a3;
-    border-color: #fff0c7;
-}
-
-.daycat-cell.daycat-current:hover,
-.daycat-cell.daycat-current.daycat-selected {
-    background-color: #ffedc5;
-    border-color: white;
-}
-
-.daycat-number {
-    font-size: 12px;
-    font-weight: 600;
-}
-
-.daycat-current .daycat-number,
-.daycat-resting .daycat-number {
-    margin-left: 5px;
 }
 
 .daycat-cat {
     font-family: "Noto Color Emoji";
-    font-size: 16px;
+    font-size: 17px;
     font-weight: normal;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
 }
-
-.daycat-mark {
-    width: 14px;
-    height: 3px;
-    border-radius: 2px;
-    margin-bottom: 1px;
-}
-
-.daycat-mark.daycat-pending { background-color: #ffda84; }
-.daycat-mark.daycat-done { background-color: #80f3ce; }
-.daycat-mark.daycat-offset { margin-left: 6px; }
-.daycat-current .daycat-pending { background-color: #a74d12; }
-.daycat-current .daycat-done { background-color: #127653; }
 
 /* Reuse the Shell theme's menu, entry and checkbox colours. */
 .daycat-agenda {

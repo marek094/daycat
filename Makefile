@@ -1,18 +1,17 @@
 UUID := daycat@local
 BUNDLE := build/$(UUID).shell-extension.zip
-SOURCES := $(wildcard extension/*.js extension/*.css extension/*.json extension/schemas/*.xml)
 
 .PHONY: pack test install
 
-pack: $(BUNDLE)
-
-$(BUNDLE): $(SOURCES) Makefile
+pack:
 	mkdir -p build
 	glib-compile-schemas --strict --dry-run extension/schemas
-	gnome-extensions pack --force --out-dir=build --extra-source=agenda.js \
-		--extra-source=timeline.js --extra-source=tasks.js extension
+	python3 scripts/pack.py
 
 test: pack
+	bash -n restart.sh
+	bash -n symulate.sh
+	gjs -m tests/modules.js extension/*.js scripts/*.js
 	mkdir -p build/test/schemas
 	glib-compile-schemas --strict --targetdir=build/test/schemas extension/schemas
 	G_DEBUG=fatal-warnings GSETTINGS_BACKEND=memory DAYCAT_DIR=build/test gjs -m tests/tasks.js

@@ -1,4 +1,4 @@
-"""Run Daycat from source in the temporary session created by restart.sh."""
+"""Run Daycat from source in the temporary session created by symulate.sh."""
 
 import json
 import os
@@ -99,7 +99,7 @@ def preview(devkit):
 
 def main():
     if HOME != Path(os.environ['XDG_RUNTIME_DIR']) or not HOME.name.startswith('daycat-preview.'):
-        raise SystemExit('Use ./restart.sh to create a private test session.')
+        raise SystemExit('Use ./symulate.sh to create a private test session.')
     dash, devkit = map(Path, sys.argv[1:])
     configure(dash)
     while preview(devkit):

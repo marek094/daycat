@@ -4,18 +4,26 @@ export const HOURS = Array.from({length: LAST - FIRST + 1}, (_, i) => FIRST + i)
 export const digits = hour => String(hour).padStart(2, '0');
 export const dayKey = date => date.format('%Y-%m-%d');
 
-export function position(hour, minute) {
-    // Keep the cat at the nearest end of the strip overnight.
+export function position(hour, minute, second = 0) {
+    // All positions use the same scale, including the instant an hour changes.
+    const elapsed = ((hour - FIRST) * 60 + minute) * 60 + second;
+    const duration = HOURS.length * 3600;
     return {
         hour: Math.max(FIRST, Math.min(LAST, hour)),
-        fraction: hour < FIRST ? 0 : hour > LAST ? 1 : minute / 60,
-        resting: hour < FIRST || hour > LAST,
+        progress: Math.max(0, Math.min(1, elapsed / duration)),
+        resting: elapsed < 0 || elapsed >= duration,
     };
 }
 
-export function cellWidth(monitorWidth) {
-    // Leave room for app launchers, workspaces and the system tray on both sides.
-    return Math.max(24, Math.min(72, Math.floor(monitorWidth / 48) - 12));
+export function hourAt(x, length) {
+    if (x < 0 || x > length || length <= 0)
+        return null;
+    return Math.min(LAST, FIRST + Math.floor(x * HOURS.length / length));
+}
+
+export function hourWidth(monitorWidth) {
+    // Use whole pixels for each quarter and leave the sides of the panel free.
+    return Math.max(28, Math.min(84, 4 * (Math.round(monitorWidth / 192) - 1)));
 }
 
 export function hourStatus(tasks, hour) {
