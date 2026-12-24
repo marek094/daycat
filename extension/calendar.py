@@ -1,0 +1,239 @@
+"""GNOME Calendar backend for Daycat. EDS calls run outside GNOME Shell."""
+
+from datetime import date, datetime, time, timedelta, timezone
+from hashlib import sha256
+import json
+import os
+import sys
+import uuid
+
+import gi
+
+gi.require_version('ECal', '2.0')
+gi.require_version('EDataServer', '1.2')
+gi.require_version('ICalGLib', '3.0')
+from gi.repository import ECal, EDataServer as EDS, GLib, ICalGLib as ICal
+
+CALENDAR = EDS.SOURCE_EXTENSION_CALENDAR
+UTC = ICal.Timezone.get_utc_timezone()
+FLAGS = ECal.OperationFlags.CONFLICT_FAIL | ECal.OperationFlags.DISABLE_ITIP_MESSAGE
+KIND = ICal.PropertyKind
+
+
+def stamp(value):
+    return ICal.Time.new_from_timet_with_zone(int(value.timestamp()), False, UTC)
+
+
+def version(component):
+    return sha256(component.as_ical_string().encode()).hexdigest()
+
+
+def standalone(component):
+    # Meetings and repeating series are edited in GNOME Calendar.
+    return (component.get_uid().endswith('@daycat.local') and
+            not any(component.get_first_property(kind) for kind in (
+                KIND.RRULE_PROPERTY, KIND.RDATE_PROPERTY, KIND.RECURRENCEID_PROPERTY,
+                KIND.ATTENDEE_PROPERTY, KIND.ORGANIZER_PROPERTY)))
+
+
+def interval(day, request):
+    start, end = request['start'], request['end']
+    text = request['text'].strip()
+    if not (type(start) is int and type(end) is int and 420 <= start < end <= 1320
+            and start % 15 == end % 15 == 0 and 0 < len(text) <= 256 and '\0' not in text):
+        raise ValueError('Check the title and time range.')
+    base = datetime.combine(day, time.min)
+    return text, stamp(base + timedelta(minutes=start)), stamp(base + timedelta(minutes=end))
+
+
+class Calendar:
+    def __init__(self, notify):
+        self.registry = EDS.SourceRegistry.new_sync(None)
+        self.notify = notify
+        self.day = None
+        self.clients = {}
+        self.views = []
+        self.pending = 0
+        self.deleted = None
+        for signal in ('source-added', 'source-removed', 'source-changed',
+                       'source-enabled', 'source-disabled'):
+            self.registry.connect(signal, self.sources_changed)
+        self.registry.connect('notify::default-calendar', self.sources_changed)
+
+    def sources_changed(self, registry, source):
+        if isinstance(source, EDS.Source) and not source.has_extension(CALENDAR):
+            return
+        if self.day:
+            self.watch(self.day)
+            self.changed()
+
+    def changed(self, *_):
+        if not self.pending:
+            self.pending = GLib.timeout_add(120, self.publish)
+
+    def publish(self):
+        self.pending = 0
+        self.notify(self.snapshot())
+        return GLib.SOURCE_REMOVE
+
+    def watch(self, day):
+        for view in self.views:
+            try:
+                view.stop()
+            except GLib.Error:
+                pass
+        self.views.clear()
+        if self.day != day:
+            self.deleted = None
+        self.day = day
+        self.begin = datetime.combine(day, time.min)
+        self.finish = self.begin + timedelta(days=1)
+        self.zone = ICal.Timezone.get_builtin_timezone(GLib.TimeZone.new_local().get_identifier()) or UTC
+        self.unavailable = False
+        self.target = None
+        default = self.registry.ref_default_calendar()
+        old_clients, self.clients = self.clients, {}
+        start, end = (t.astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+                      for t in (self.begin, self.finish))
+        query = f'(occur-in-time-range? (make-time "{start}") (make-time "{end}"))'
+        for source in self.registry.list_enabled(CALENDAR):
+            spec = source.get_extension(CALENDAR)
+            if not spec.get_selected():
+                continue
+            uid = source.get_uid()
+            try:
+                client = old_clients.get(uid) or ECal.Client.connect_sync(
+                    source, ECal.ClientSourceType.EVENTS, 1, None)
+                client.set_default_timezone(self.zone)
+                self.clients[uid] = client
+                if default and uid == default.get_uid() and not client.is_readonly():
+                    self.target = uid
+                _, view = client.get_view_sync(query, None)
+                # The initial snapshot below already includes recurring instances.
+                view.set_flags(ECal.ClientViewFlags(0))
+                for signal in ('objects-added', 'objects-modified', 'objects-removed'):
+                    view.connect(signal, self.changed)
+                view.start()
+                self.views.append(view)
+            except GLib.Error:
+                self.unavailable = True
+
+    def minutes(self, value):
+        instant = value.as_timet_with_zone(value.get_timezone() or self.zone)
+        return int((datetime.fromtimestamp(instant) - self.begin).total_seconds() // 60)
+
+    def snapshot(self):
+        events = []
+        failed = self.unavailable
+        for source, client in self.clients.items():
+            def instance(component, start, end, *_):
+                if start.is_date() or component.get_status() == ICal.PropertyStatus.CANCELLED:
+                    return True
+                a, b = self.minutes(start), self.minutes(end)
+                if a >= 1440 or b <= 0:
+                    return True
+                uid = component.get_uid()
+                rid = component.get_first_property(KIND.RECURRENCEID_PROPERTY)
+                key = json.dumps([source, uid, rid.get_value_as_string() if rid else ''])
+                editable = (not client.is_readonly() and standalone(component)
+                            and 420 <= a < b <= 1320 and a % 15 == b % 15 == 0)
+                events.append(dict(id=key, start=max(0, a), end=min(1440, b),
+                                   text=component.get_summary() or 'Untitled event',
+                                   version=version(component) if editable else None))
+                return True
+
+            try:
+                client.generate_instances_sync(int(self.begin.timestamp()),
+                                               int(self.finish.timestamp()), None, instance, None)
+            except GLib.Error:
+                failed = True
+        events.sort(key=lambda e: (e['start'], e['end']))
+        target = self.clients.get(self.target)
+        name = target.get_source().get_display_name() if target else None
+        return dict(day=str(self.day), events=events, target=self.target, name=name, partial=failed)
+
+    def change(self, request):
+        if request['day'] != str(self.day):
+            raise ValueError('Select the date again.')
+        op = request['op']
+        if op == 'undo':
+            if not self.deleted:
+                raise ValueError('There is no event to restore.')
+            source, event = self.deleted
+            client = self.clients[source]
+            _, uid = client.create_object_sync(event, FLAGS, None)
+        elif op == 'create':
+            if not self.target or self.target != request['target']:
+                raise ValueError('Check your default calendar in GNOME Calendar.')
+            source = self.target
+            client = self.clients[source]
+            event = ICal.Component.new_vevent()
+            event.set_uid(f'{uuid.uuid4()}@daycat.local')
+        elif op in ('edit', 'delete'):
+            source, uid, rid = json.loads(request['id'])
+            client = self.clients[source]
+            _, event = client.get_object_sync(uid, None, None)
+            if rid or not standalone(event) or version(event) != request['version']:
+                raise ValueError('This event changed. Select it again.')
+            if op == 'delete':
+                client.remove_object_sync(uid, None, ECal.ObjModType.ALL, FLAGS, None)
+                self.deleted = (source, event)
+                return None
+        else:
+            raise ValueError('Unknown calendar action.')
+
+        if op in ('create', 'edit'):
+            text, start, end = interval(self.day, request)
+            event.set_summary(text)
+            event.set_dtstamp(ICal.Time.new_current_with_zone(UTC))
+            event.set_dtstart(start)
+            event.set_dtend(end)
+            if op == 'create':
+                _, uid = client.create_object_sync(event, FLAGS, None)
+            else:
+                event.set_sequence(event.get_sequence() + 1)
+                client.modify_object_sync(event, ECal.ObjModType.ALL, FLAGS, None)
+        self.deleted = None
+        return json.dumps([source, uid, ''])
+
+
+def send(message):
+    print(json.dumps(message), flush=True)
+
+
+def main():
+    calendar = Calendar(send)
+    loop = GLib.MainLoop()
+    buffer = bytearray()
+
+    def receive(fd, condition):
+        data = os.read(fd, 8192)
+        if not data:
+            loop.quit()
+            return GLib.SOURCE_REMOVE
+        buffer.extend(data)
+        while b'\n' in buffer:
+            line, _, rest = buffer.partition(b'\n')
+            buffer[:] = rest
+            request = json.loads(line)
+            reply = {'request': request['request']}
+            try:
+                if request['op'] == 'watch':
+                    calendar.watch(date.fromisoformat(request['day']))
+                else:
+                    reply['saved'] = calendar.change(request)
+            except ValueError as exc:
+                reply['error'] = str(exc)
+            except (GLib.Error, KeyError):
+                reply['error'] = 'Calendar could not save the change.'
+            if calendar.day:
+                reply.update(calendar.snapshot())
+            send(reply)
+        return GLib.SOURCE_CONTINUE
+
+    GLib.io_add_watch(0, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, receive)
+    loop.run()
+
+
+if __name__ == '__main__':
+    main()

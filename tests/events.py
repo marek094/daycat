@@ -1,0 +1,113 @@
+"""Integration with an independent EDS client on the test bus."""
+
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import time
+
+import gi
+
+gi.require_version('ECal', '2.0')
+gi.require_version('EDataServer', '1.2')
+gi.require_version('ICalGLib', '3.0')
+from gi.repository import ECal, EDataServer as EDS, ICalGLib as ICal
+
+if not (Path.home().name.startswith('daycat-calendar.') and
+        str(Path.home()) == os.environ.get('XDG_RUNTIME_DIR') and
+        Path.home().parent == Path('/tmp')):
+    raise SystemExit('Use make test-calendar to run on a private session bus.')
+
+
+def receive(condition):
+    until = time.monotonic() + 6
+    last = None
+    while time.monotonic() < until:
+        if select.select([helper.stdout], [], [], 0.3)[0]:
+            line = helper.stdout.readline()
+            assert line, 'Calendar helper exited'
+            last = json.loads(line)
+            if condition(last):
+                return last
+    raise AssertionError(f'No calendar response matched. Last response was {last}')
+
+
+def send(op, day='2027-01-15', error=False, **kwargs):
+    message = dict(op=op, day=day, request=1, **kwargs)
+    helper.stdin.write((json.dumps(message) + '\n').encode())
+    data = receive(lambda reply: reply.get('request') == 1)
+    assert bool(data.get('error')) == error, data
+    return data
+
+
+def external(uid, start, end, extra=''):
+    event = ICal.Component.new_from_string(
+        f'BEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:{uid}\r\nDTSTART:{start}\r\n'
+        f'DTEND:{end}\r\n{extra}END:VEVENT\r\n')
+    client.create_object_sync(event, ECal.OperationFlags.NONE, None)
+
+
+def test():
+    initial = send('watch')
+    assert initial['events'] == [] and initial['target'] == 'system-calendar'
+    default = initial['target']
+    send('create', target=default, start=422, end=435, text='Invalid', error=True)
+    send('create', target=default, start=420, end=420, text='Invalid', error=True)
+    send('create', target=default, start=420, end=1335, text='Invalid', error=True)
+    title = 'Meeting, tea & coffee 🐈'
+    created = send('create', target=default, start=945, end=990, text=title)['events'][0]
+    source, uid, rid = json.loads(created['id'])
+    assert source == default and not rid
+    _, real = client.get_object_sync(uid, None, None)
+    assert real.get_summary() == title
+    assert real.get_dtstart().as_ical_string() == '20270115T144500Z'
+    assert real.get_dtend().as_ical_string() == '20270115T153000Z'
+    edited = send('edit', id=created['id'], version=created['version'],
+                  start=1305, end=1320, text='Rescheduled')['events'][0]
+    assert (edited['start'], edited['end']) == (1305, 1320)
+    send('delete', id=created['id'], version=created['version'], error=True)
+    assert not send('delete', id=edited['id'], version=edited['version'])['events']
+    assert send('undo')['events'][0]['text'] == 'Rescheduled'
+
+    # Changes from Calendar itself must arrive without reopening Daycat.
+    external('outside', '20270115T090500Z', '20270115T094000Z')
+    first = receive(lambda data: len(data['events']) == 2)['events'][0]
+    assert (first['start'], first['end']) == (605, 640) and not first['version']
+    send('delete', id=first['id'], version=None, error=True)
+    _, item = client.get_object_sync('outside', None, None)
+    item.set_summary('Updated externally')
+    item.set_dtstart(ICal.Time.new_from_string('20270115T150000Z'))
+    item.set_dtend(ICal.Time.new_from_string('20270115T155000Z'))
+    client.modify_object_sync(item, ECal.ObjModType.ALL, ECal.OperationFlags.NONE, None)
+    updated = receive(lambda data: data['events'][0]['text'] == 'Updated externally')
+    assert (updated['events'][0]['start'], updated['events'][0]['end']) == (960, 1010)
+    client.remove_object_sync('outside', None, ECal.ObjModType.ALL, ECal.OperationFlags.NONE, None)
+    receive(lambda data: len(data['events']) == 1)
+
+    external('allday', '20270115', '20270116')
+    external('overnight', '20270114T213000Z', '20270115T073000Z')
+    external('series', '20270114T090000Z', '20270114T100000Z', 'RRULE:FREQ=DAILY;COUNT=3\r\n')
+    events = send('watch')['events']
+    assert [e['text'] for e in events] == ['overnight', 'series', 'Rescheduled'], events
+    assert (events[0]['start'], events[0]['end']) == (0, 510)
+    next_day = send('watch', day='2027-01-16')['events']
+    assert len(next_day) == 1 and next_day[0]['id'] != events[1]['id']
+    send('watch', day='2027-03-28')
+    summer = send('create', day='2027-03-28', target=default, start=420, end=435, text='DST')
+    _, real = client.get_object_sync(json.loads(summer['saved'])[1], None, None)
+    assert real.get_dtstart().as_ical_string() == '20270328T050000Z'
+    print('Calendar integration tests passed')
+
+
+registry = EDS.SourceRegistry.new_sync(None)
+source = registry.ref_default_calendar()
+assert source.get_uid() == 'system-calendar' and source.get_extension('Calendar').get_backend_name() == 'local'
+client = ECal.Client.connect_sync(source, ECal.ClientSourceType.EVENTS, 1, None)
+with subprocess.Popen(['/usr/bin/python3', 'extension/calendar.py'], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, bufsize=0) as helper:
+    try:
+        test()
+    finally:
+        helper.stdin.close()
+        helper.wait(timeout=5)

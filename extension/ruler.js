@@ -1,0 +1,174 @@
+import Clutter from 'gi://Clutter';
+import Pango from 'gi://Pango';
+import PangoCairo from 'gi://PangoCairo';
+import St from 'gi://St';
+
+import {paintInterval} from './colors.js';
+import {HOURS, SPAN, START, STEP, digits, lanes} from './timeline.js';
+
+const {START: LEFT, CENTER} = Clutter.ActorAlign;
+
+// The cat moves at subpixel resolution independently of the painted scale.
+export class Ruler {
+    constructor() {
+        this._unit = 1;
+        this._lanes = [];
+        this.actor = new St.Widget({layout_manager: new Clutter.BinLayout()});
+        this.actor.set_text_direction(Clutter.TextDirection.LTR);
+        this._scale = new St.DrawingArea({x_expand: true, y_expand: true});
+        this.actor.add_child(this._scale);
+        this._scale.connect('repaint', area => this._draw(area));
+
+        this._cat = new St.Label({
+            text: '🐈', style_class: 'daycat-cat',
+            x_align: LEFT, y_align: CENTER, x_expand: true, y_expand: true,
+        });
+        this._cat.set_pivot_point(0.5, 0.5);
+        this._cat.scale_x = -1;
+        this.actor.add_child(this._cat);
+        this.actor.connect('notify::width', () => this._move());
+        this._cat.connect('notify::width', () => this._move());
+    }
+
+    resize(scaleFactor, panelHeight) {
+        this._unit = scaleFactor;
+        // Use the allocated panel, not the label's own preferred height.
+        // Noto Color Emoji's line box is roughly 1.2 times its font size.
+        if (panelHeight > 0) {
+            const size = Math.round(0.82 * panelHeight / scaleFactor);
+            this._cat.style = `font-size: ${size}px;`;
+        }
+        this._move();
+        this._scale.queue_repaint();
+    }
+
+    setTime(now) {
+        if (now.hour !== this._now?.hour || now.resting !== this._now?.resting)
+            this._scale.queue_repaint();
+        this._now = now;
+        this._cat.opacity = now.resting ? 150 : 255;
+        this._move();
+    }
+
+    _move() {
+        if (this._now && this.actor.width > 0) {
+            const center = this._unit / 2 + this._now.progress * (this.actor.width - this._unit);
+            this._cat.translation_x = center - this._cat.width / 2;
+            // Only reposition a nearby hour label when the cat crosses a pixel.
+            if (this._pixel !== Math.round(center)) {
+                this._pixel = Math.round(center);
+                this._scale.queue_repaint();
+            }
+        }
+    }
+
+    update(events, selection, today) {
+        this._lanes = lanes(events);
+        this._selected = selection;
+        this._today = today;
+        this._cat.visible = today;
+        this._scale.queue_repaint();
+    }
+
+    hover(slot) {
+        if (this._hovered !== slot) {
+            this._hovered = slot;
+            this._scale.queue_repaint();
+        }
+    }
+
+    _draw(area) {
+        const cr = area.get_context();
+        try {
+            const [width, height] = area.get_surface_size();
+            const unit = this._unit;
+            const length = width - unit;
+            const xAt = minutes => Math.round((minutes - START) * length / SPAN);
+            const hourWidth = length / HOURS.length;
+            if (hourWidth < 4 * unit)
+                return;
+            const label = PangoCairo.create_layout(cr);
+            const font = area.get_theme_node().get_font().copy();
+            font.set_absolute_size(11 * unit * Pango.SCALE);
+            font.set_weight(Pango.Weight.SEMIBOLD);
+            label.set_font_description(font);
+
+            if (this._selected) {
+                const {start, end} = this._selected;
+                cr.setSourceRGBA(1, 1, 1, 0.17);
+                cr.rectangle(xAt(start), 0, xAt(end) - xAt(start), height);
+                cr.fill();
+            }
+            if (this._hovered != null) {
+                const left = xAt(this._hovered);
+                cr.setSourceRGBA(1, 1, 1, 0.94);
+                cr.rectangle(left, height - 2 * unit, xAt(this._hovered + STEP) - left, 2 * unit);
+                cr.fill();
+            }
+
+            for (let i = 0; i <= HOURS.length; i++) {
+                const hour = HOURS[i];
+                const x = Math.round(i * hourWidth);
+                cr.setSourceRGBA(1, 1, 1, 0.68);
+                cr.rectangle(x, 0, unit, height);
+                cr.fill();
+                if (hour === undefined)
+                    break;
+
+                for (let q = 1; q <= 3; q++) {
+                    const tick = Math.round(height * (q === 2 ? 0.32 : 0.18));
+                    cr.setSourceRGBA(1, 1, 1, q === 2 ? 0.72 : 0.54);
+                    cr.rectangle(xAt(hour * 60 + STEP * q), height - tick, unit, tick);
+                    cr.fill();
+                }
+
+                if (hourWidth < 22 * unit && i % Math.ceil(22 * unit / hourWidth) !== 0)
+                    continue;
+                const current = this._today && !this._now?.resting && hour === this._now?.hour;
+                label.set_text(digits(hour), -1);
+                const [w, h] = label.get_pixel_size();
+                const y = Math.round((height * 0.44 - h) / 2);
+                let labelX = x + 4 * unit;
+                const radius = Math.ceil(this._cat.width / 2);
+                if (this._today && labelX < this._pixel + radius &&
+                    labelX + w > this._pixel - radius) {
+                    // Keep the entire hour readable as the cat crosses its line.
+                    labelX = this._pixel + radius;
+                    if (labelX + w >= x + hourWidth)
+                        labelX = this._pixel - radius - w;
+                    if (labelX < 0 || labelX < x - hourWidth + 5 * unit + w)
+                        continue;
+                }
+                cr.setSourceRGBA(0, 0, 0, 0.32);
+                cr.moveTo(labelX, y + unit);
+                PangoCairo.show_layout(cr, label);
+                cr.setSourceRGBA(1, 1, 1, current ? 1 : 0.9);
+                cr.moveTo(labelX, y);
+                PangoCairo.show_layout(cr, label);
+            }
+            this._drawEvents(cr, xAt, height);
+        } finally {
+            cr.$dispose();
+        }
+    }
+
+    _drawEvents(cr, xAt, height) {
+        const unit = this._unit;
+        const top = Math.round(height * 0.44);
+        const pitch = Math.min(6 * unit, (height * 0.38) / this._lanes.length);
+        const thickness = Math.max(1, Math.floor(pitch - (pitch >= 3 ? unit : 0)));
+        this._lanes.forEach((lane, index) => {
+            const y = top + Math.floor(index * pitch);
+            for (const event of lane) {
+                const {start, end} = event;
+                const x = xAt(start);
+                const width = Math.max(1, xAt(end) - x);
+                const inset = width > 5 * unit ? unit : 0;
+                cr.setSourceRGBA(0.07, 0.02, 0.18, 0.64);
+                cr.rectangle(x, y, width, thickness + unit);
+                cr.fill();
+                paintInterval(cr, event, x + inset, y, width - 2 * inset, thickness, unit);
+            }
+        });
+    }
+}
