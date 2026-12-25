@@ -2,12 +2,12 @@
 
 A daily timeline for the GNOME Shell top bar.
 
-![Daycat showing calendar events, Pomodoro sessions, and a daily checklist](docs/preview.png)
+![Daycat’s timeline in the GNOME top panel](docs/preview.png)
 
 ## Features
 
 - A cat tracks your chosen hours (default 07:00–22:00).
-- Click to schedule in 15-minute steps.
+- Click in 15-minute steps or type exact times (`09:07` or `0907`).
 - Place five-minute ticks at the top or bottom under **⚙ → Tick position**.
 - GNOME Calendar events sync live and stack when they overlap.
 - Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).

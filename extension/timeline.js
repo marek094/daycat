@@ -3,6 +3,17 @@ export const digits = n => String(n).padStart(2, '0');
 export const time = minutes => `${digits(Math.floor(minutes / 60))}:${digits(minutes % 60)}`;
 export const dayKey = date => date.format('%Y-%m-%d');
 
+export function parseTime(text, allowMidnight = false) {
+    const match = /^(\d{1,2}):?(\d{2})$/.exec(text.trim());
+    if (!match)
+        return null;
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (allowMidnight && hour === 24 && minute === 0)
+        return 1440;
+    return hour < 24 && minute < 60 ? hour * 60 + minute : null;
+}
+
 export function panelPadding(panelWidth, gap, scale) {
     // At 4K the middle 80% of the free space is the ruler. Taper both
     // margins down to 8 logical pixels at 3K, then sacrifice them on tight panels.

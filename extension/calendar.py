@@ -49,8 +49,7 @@ def category(component):
 
 
 def valid_times(start, end):
-    return (type(start) is int and type(end) is int and 0 <= start < end <= 1440
-            and start % 15 == end % 15 == 0)
+    return type(start) is int and type(end) is int and 0 <= start < end <= 1440
 
 
 def interval(day, request):

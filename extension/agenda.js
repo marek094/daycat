@@ -11,7 +11,7 @@ import * as ShellEntry from 'resource:///org/gnome/shell/ui/shellEntry.js';
 import {Calendar} from './calendar.js';
 import {colorEvents, paintInterval} from './colors.js';
 import {MAX_LENGTH, TaskStore} from './tasks.js';
-import {FULL_DAY, STEP, dayKey, overlaps, time} from './timeline.js';
+import {FULL_DAY, STEP, dayKey, overlaps, parseTime, time} from './timeline.js';
 
 const {CENTER} = Clutter.ActorAlign;
 
@@ -48,6 +48,8 @@ export class Agenda {
         menu.box.add_child(body);
         body.add_child(this._header(uuid));
         body.add_child(this._times());
+        this._timeError = new St.Label({visible: false, style_class: 'daycat-time-error'});
+        body.add_child(this._timeError);
         body.add_child(this._composer());
 
         this._rows = column('daycat-rows');
@@ -128,20 +130,52 @@ export class Agenda {
         const picker = (name, adjust) => {
             row.add_child(new St.Label({text: name, y_align: CENTER, opacity: 190}));
             const box = new St.BoxLayout({style_class: 'daycat-picker', x_expand: true});
-            const prev = action('go-previous', `${name} 15 minutes earlier`, () => adjust(-STEP));
-            const label = new St.Label({
-                style_class: 'daycat-time', x_expand: true, x_align: CENTER, y_align: CENTER,
+            const shift = delta => {
+                if (this._commitTimes())
+                    adjust(delta);
+            };
+            const prev = action('go-previous', `${name} 15 minutes earlier`, () => shift(-STEP));
+            const field = new St.Entry({
+                style_class: 'daycat-time', x_expand: true, can_focus: true,
+                y_align: CENTER, accessible_name: `${name} time, HH:MM`,
             });
-            const next = action('go-next', `${name} 15 minutes later`, () => adjust(STEP));
+            ShellEntry.addContextMenu(field);
+            const input = field.clutter_text;
+            input.set_line_alignment(Pango.Alignment.CENTER);
+            input.connect('key-focus-in', () => input.set_selection(0, -1));
+            input.connect('key-focus-out', () => this._commitTimes());
+            input.connect('activate', () => {
+                if (this._commitTimes())
+                    (field === this._from.field ? this._until.field : this._entry).grab_key_focus();
+            });
+            const next = action('go-next', `${name} 15 minutes later`, () => shift(STEP));
             box.add_child(prev);
-            box.add_child(label);
+            box.add_child(field);
             box.add_child(next);
             row.add_child(box);
-            return {prev, label, next};
+            return {prev, field, next};
         };
         this._from = picker('Start', delta => this.select(this.start + delta));
         this._until = picker('End', delta => this.select(this.start, false, this.end + delta));
         return row;
+    }
+
+    _commitTimes() {
+        const start = parseTime(this._from.field.text);
+        let end = parseTime(this._until.field.text, true);
+        if (start !== null && start !== this.start && end === this.end)
+            end = Math.min(FULL_DAY.end, start + this.end - this.start);
+        if (start === null || end === null || end <= start) {
+            this._timeError.text = start === null || end === null
+                ? 'Enter a time like 09:30 or 0930.'
+                : 'End time must be later than start time.';
+            this._timeError.show();
+            return false;
+        }
+        if (this._timeError.visible || this._from.field.text !== time(this.start) ||
+            this._until.field.text !== time(this.end))
+            this.select(start, false, end, false);
+        return true;
     }
 
     _composer() {
@@ -257,16 +291,17 @@ export class Agenda {
             this._reveal(this.tasks.find(task => overlaps(task, this.start)));
     }
 
-    select(start, fromPanel = false, end = start + this.end - this.start) {
+    select(start, fromPanel = false, end = start + this.end - this.start, focusTitle = true) {
         // The agenda can edit the full day, including events crossing a ruler edge.
         if (start < FULL_DAY.start || start >= FULL_DAY.end || end <= start)
             return;
         this.start = start;
         this.end = Math.min(end, FULL_DAY.end);
-        this._from.label.text = time(this.start);
-        this._until.label.text = time(this.end);
+        this._timeError.hide();
+        this._from.field.text = time(this.start);
+        this._until.field.text = time(this.end);
         this._entry.accessible_name = `Event from ${time(start)} to ${time(this.end)}`;
-        enable(this._from.prev, start > FULL_DAY.start);
+        enable(this._from.prev, start >= FULL_DAY.start + STEP);
         enable(this._from.next, start < FULL_DAY.end - STEP);
         enable(this._until.prev, this.end > start + STEP);
         enable(this._until.next, this.end < FULL_DAY.end);
@@ -275,7 +310,8 @@ export class Agenda {
         this._highlight();
         if (this._menu.isOpen) {
             this._reveal(this.tasks.find(task => overlaps(task, start)));
-            this._entry.grab_key_focus();
+            if (focusTitle)
+                this._entry.grab_key_focus();
         }
         this._onChange();
     }
@@ -317,6 +353,11 @@ export class Agenda {
     }
 
     _submit() {
+        if (!this._commitTimes()) {
+            const invalidStart = parseTime(this._from.field.text) === null;
+            (invalidStart ? this._from.field : this._until.field).grab_key_focus();
+            return;
+        }
         const text = this._entry.text.trim();
         if (!text || this._busy || !this._submitButton.reactive) {
             this._entry.grab_key_focus();

@@ -54,7 +54,8 @@
 }
 
 .daycat-picker .daycat-action { padding: 7px; }
-.daycat-time { font-weight: bold; }
+.daycat-time { font-weight: bold; width: 58px; padding: 4px; border-radius: 7px; }
+.daycat-time-error { color: #ff916b; }
 .daycat-entry { padding: 8px 10px; border-radius: 10px; }
 
 .daycat-submit {

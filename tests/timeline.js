@@ -1,7 +1,7 @@
 import GLib from 'gi://GLib';
 
 import {PALETTES, colorEvents, eventTag} from '../extension/colors.js';
-import {FULL_DAY, STEP, TimeRange, dayKey, digits, overlaps, panelPadding, time} from '../extension/timeline.js';
+import {FULL_DAY, STEP, TimeRange, dayKey, digits, overlaps, panelPadding, parseTime, time} from '../extension/timeline.js';
 
 const ruler = new TimeRange(7, 22);
 
@@ -147,4 +147,12 @@ const evening = GLib.DateTime.new(local, 2026, 12, 31, 23, 59, 0);
 equal(dayKey(evening.add_minutes(1)), '2027-01-01');
 const spring = GLib.DateTime.new(local, 2026, 3, 28, 23, 30, 0);
 equal(dayKey(spring.add_days(1)), '2026-03-29');
+equal(parseTime('9:07'), 547);
+equal(parseTime('0907'), 547);
+equal(parseTime('907'), 547);
+equal(parseTime('00:00'), 0);
+equal(parseTime('23:59'), 1439);
+equal(parseTime('24:00', true), 1440);
+for (const value of ['24:00', '12:60', '9:7', 'abc', '28:10', ''])
+    equal(parseTime(value), null);
 print('Timeline tests passed');

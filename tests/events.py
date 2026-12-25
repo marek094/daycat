@@ -53,15 +53,15 @@ def test():
     initial = send('watch')
     assert initial['events'] == [] and initial['target'] == 'system-calendar'
     default = initial['target']
-    send('create', target=default, start=422, end=435, text='Invalid', error=True)
+    send('create', target=default, start=422.5, end=435, text='Invalid', error=True)
     send('create', target=default, start=420, end=420, text='Invalid', error=True)
     send('create', target=default, start=-15, end=15, text='Invalid', error=True)
     send('create', target=default, start=420, end=1455, text='Invalid', error=True)
     early = send('create', target=default, start=0, end=15, text='Sport: Run')['events'][0]
     assert (early['start'], early['end']) == (0, 15) and early['version']
     late = send('edit', id=early['id'], version=early['version'],
-                start=1425, end=1440, text='Sport: Yoga')['events'][0]
-    assert (late['start'], late['end']) == (1425, 1440) and late['version']
+                start=1427, end=1440, text='Sport: Yoga')['events'][0]
+    assert (late['start'], late['end']) == (1427, 1440) and late['version']
     send('delete', id=late['id'], version=late['version'])
     title = 'Meeting, tea & coffee 🐈'
     created = send('create', target=default, start=945, end=990, text=title)['events'][0]
