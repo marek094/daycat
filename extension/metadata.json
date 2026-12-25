@@ -4,5 +4,5 @@
   "description": "A panel ruler with GNOME Calendar events, GNOME Pomodoro focus intervals, quarter-hour scheduling and a cat tracking local time.",
   "shell-version": ["50"],
   "settings-schema": "org.gnome.shell.extensions.daycat.preferences",
-  "version": 5
+  "version": 6
 }

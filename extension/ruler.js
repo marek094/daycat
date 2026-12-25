@@ -4,7 +4,7 @@ import PangoCairo from 'gi://PangoCairo';
 import St from 'gi://St';
 
 import {paintInterval} from './colors.js';
-import {END, HOURS, SPAN, START, STEP, digits, lanes} from './timeline.js';
+import {STEP, digits} from './timeline.js';
 
 const {START: LEFT, CENTER} = Clutter.ActorAlign;
 
@@ -65,8 +65,10 @@ export class Ruler {
         }
     }
 
-    update(events, selection, today, pomodoros = []) {
-        this._lanes = lanes(events);
+    update({events, pomodoros, range, palette}, selection, today) {
+        this._range = range;
+        this._palette = palette;
+        this._lanes = range.lanes(events);
         this._pomodoros = pomodoros;
         this._selected = selection;
         this._today = today;
@@ -87,11 +89,12 @@ export class Ruler {
             const [width, height] = area.get_surface_size();
             const unit = this._unit;
             const length = width - unit;
-            const xAt = minutes => Math.round((minutes - START) * length / SPAN);
+            const {start, end, hours, span} = this._range;
+            const xAt = minutes => Math.round((minutes - start) * length / span);
             // Reflect the layout without inverting glyphs, gradients or the cat.
             const ticksAtTop = this._settings.get_string('tick-position') === 'top';
             const yAt = (y, size) => ticksAtTop ? height - y - size : y;
-            const hourWidth = length / HOURS.length;
+            const hourWidth = length / hours.length;
             if (hourWidth < 4 * unit)
                 return;
             const label = PangoCairo.create_layout(cr);
@@ -101,23 +104,21 @@ export class Ruler {
             label.set_font_description(font);
 
             // Draw focus time below the scale, selection, calendar and cat.
-            for (const {start, end, active} of this._pomodoros) {
-                const left = Math.max(start, START);
-                const right = Math.min(end, END);
+            for (const session of this._pomodoros) {
+                const left = Math.max(session.start, start);
+                const right = Math.min(session.end, end);
                 if (right <= left)
                     continue;
-                if (active)
-                    cr.setSourceRGBA(0.52, 0, 1, 0.43);
-                else
-                    cr.setSourceRGBA(1, 0, 0, 0.20);
+                cr.setSourceRGBA(...(session.active ? this._palette.active : this._palette.focus));
                 cr.rectangle(xAt(left), 0, Math.max(1, xAt(right) - xAt(left)), height);
                 cr.fill();
             }
 
-            if (this._selected) {
-                const {start, end} = this._selected;
+            if (this._selected && this._selected.end > start && this._selected.start < end) {
+                const left = xAt(Math.max(start, this._selected.start));
+                const right = xAt(Math.min(end, this._selected.end));
                 cr.setSourceRGBA(1, 1, 1, 0.17);
-                cr.rectangle(xAt(start), 0, xAt(end) - xAt(start), height);
+                cr.rectangle(left, 0, right - left, height);
                 cr.fill();
             }
             if (this._hovered != null) {
@@ -128,8 +129,8 @@ export class Ruler {
                 cr.fill();
             }
 
-            for (let i = 0; i <= HOURS.length; i++) {
-                const hour = HOURS[i];
+            for (let i = 0; i <= hours.length; i++) {
+                const hour = hours[i];
                 const x = Math.round(i * hourWidth);
                 cr.setSourceRGBA(1, 1, 1, 0.68);
                 cr.rectangle(x, 0, unit, height);
@@ -188,7 +189,7 @@ export class Ruler {
                 const x = xAt(start);
                 const width = Math.max(1, xAt(end) - x);
                 const inset = width > 5 * unit ? unit : 0;
-                cr.setSourceRGBA(0.07, 0.02, 0.18, 0.64);
+                cr.setSourceRGBA(0, 0, 0, 0.64);
                 cr.rectangle(x, y, width, thickness + unit);
                 cr.fill();
                 paintInterval(cr, event, x + inset, y, width - 2 * inset, thickness, unit);

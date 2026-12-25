@@ -41,7 +41,7 @@ assertEqual(store.read(day), tasks);
 store.write(tomorrow, edited);
 
 for (const invalid of [
-    {hour: 6}, {hour: 22}, {hour: 7.5}, {done: 1},
+    {hour: -1}, {hour: 24}, {hour: 7.5}, {done: 1},
     {text: ' '}, {text: 'x\0y'}, {text: '🐈'.repeat(257)},
 ]) {
     assertThrows(() => store.write(day, [edited[0], {...tasks[0], ...invalid}]));
@@ -66,6 +66,20 @@ const schemas = Gio.SettingsSchemaSource.new_from_directory(
 const schema = schemas.lookup('org.gnome.shell.extensions.daycat.preferences', false);
 const ruler = new Gio.Settings({settings_schema: schema});
 const preferences = new Gio.Settings({settings_schema: schema});
+assertEqual(preferences.get_int('start-hour'), 7);
+assertEqual(preferences.get_int('end-hour'), 22);
+assertEqual(preferences.get_string('palette'), 'neon');
+assertEqual(preferences.set_int('start-hour', 0), true);
+assertEqual(preferences.set_int('end-hour', 24), true);
+assertEqual(ruler.get_int('start-hour'), 0);
+assertEqual(ruler.get_int('end-hour'), 24);
+assertEqual(schema.get_key('start-hour').range_check(new GLib.Variant('i', 24)), false);
+assertEqual(schema.get_key('end-hour').range_check(new GLib.Variant('i', 0)), false);
+for (const palette of ['pastel', 'monochrome', 'adwaita', 'neon']) {
+    assertEqual(preferences.set_string('palette', palette), true);
+    assertEqual(ruler.get_string('palette'), palette);
+}
+assertEqual(schema.get_key('palette').range_check(new GLib.Variant('s', 'unknown')), false);
 const changes = [];
 ruler.connect('changed::tick-position', () => changes.push(ruler.get_string('tick-position')));
 assertEqual(ruler.get_string('tick-position'), 'bottom');

@@ -55,7 +55,14 @@ def test():
     default = initial['target']
     send('create', target=default, start=422, end=435, text='Invalid', error=True)
     send('create', target=default, start=420, end=420, text='Invalid', error=True)
-    send('create', target=default, start=420, end=1335, text='Invalid', error=True)
+    send('create', target=default, start=-15, end=15, text='Invalid', error=True)
+    send('create', target=default, start=420, end=1455, text='Invalid', error=True)
+    early = send('create', target=default, start=0, end=15, text='Sport: Run')['events'][0]
+    assert (early['start'], early['end']) == (0, 15) and early['version']
+    late = send('edit', id=early['id'], version=early['version'],
+                start=1425, end=1440, text='Sport: Yoga')['events'][0]
+    assert (late['start'], late['end']) == (1425, 1440) and late['version']
+    send('delete', id=late['id'], version=late['version'])
     title = 'Meeting, tea & coffee 🐈'
     created = send('create', target=default, start=945, end=990, text=title)['events'][0]
     source, uid, rid = json.loads(created['id'])
@@ -72,9 +79,10 @@ def test():
     assert send('undo')['events'][0]['text'] == 'Rescheduled'
 
     # Changes from Calendar itself must arrive without reopening Daycat.
-    external('outside', '20270115T090500Z', '20270115T094000Z')
+    external('outside', '20270115T090500Z', '20270115T094000Z', 'CATEGORIES:Sport,Home\r\n')
     first = receive(lambda data: len(data['events']) == 2)['events'][0]
     assert (first['start'], first['end']) == (605, 640) and not first['version']
+    assert first['category'] == 'Sport'
     send('delete', id=first['id'], version=None, error=True)
     _, item = client.get_object_sync('outside', None, None)
     item.set_summary('Updated externally')
@@ -95,6 +103,8 @@ def test():
     next_day = send('watch', day='2027-01-16')['events']
     assert len(next_day) == 1 and next_day[0]['id'] != events[1]['id']
     send('watch', day='2027-03-28')
+    send('create', day='2027-03-28', target=default, start=120, end=135,
+         text='Nonexistent hour', error=True)
     summer = send('create', day='2027-03-28', target=default, start=420, end=435, text='DST')
     _, real = client.get_object_sync(json.loads(summer['saved'])[1], None, None)
     assert real.get_dtstart().as_ical_string() == '20270328T050000Z'

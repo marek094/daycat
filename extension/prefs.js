@@ -4,11 +4,91 @@ import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
+import {PALETTES, paintGradient} from './colors.js';
+import {TimeRange, time} from './timeline.js';
+
+function hoursRow(settings, window) {
+    const row = new Adw.ActionRow({title: 'Visible hours', subtitle: 'Local time'});
+    const picker = (offset, title) => {
+        const labels = Array.from({length: 24}, (_, i) => time((i + offset) * 60));
+        const dropdown = Gtk.DropDown.new_from_strings(labels);
+        dropdown.valign = Gtk.Align.CENTER;
+        dropdown.tooltip_text = title;
+        dropdown.update_property([Gtk.AccessibleProperty.LABEL], [title]);
+        return dropdown;
+    };
+    const start = picker(0, 'Start hour');
+    const end = picker(1, 'End hour');
+    row.add_suffix(start);
+    row.add_suffix(new Gtk.Label({label: '–'}));
+    row.add_suffix(end);
+
+    let syncing = false;
+    const sync = () => {
+        syncing = true;
+        const range = new TimeRange(settings.get_int('start-hour'), settings.get_int('end-hour'));
+        start.selected = range.hours[0];
+        end.selected = range.hours.at(-1);
+        syncing = false;
+    };
+    sync();
+    // Move the opposite edge when necessary to keep at least one hour visible.
+    start.connect('notify::selected', () => {
+        if (syncing)
+            return;
+        const hour = start.selected;
+        if (hour >= settings.get_int('end-hour'))
+            settings.set_int('end-hour', hour + 1);
+        settings.set_int('start-hour', hour);
+    });
+    end.connect('notify::selected', () => {
+        if (syncing)
+            return;
+        const hour = end.selected + 1;
+        if (hour <= settings.get_int('start-hour'))
+            settings.set_int('start-hour', hour - 1);
+        settings.set_int('end-hour', hour);
+    });
+    const first = settings.connect('changed::start-hour', sync);
+    const last = settings.connect('changed::end-hour', sync);
+    window.connect('close-request', () => {
+        settings.disconnect(first);
+        settings.disconnect(last);
+        return false;
+    });
+    return row;
+}
+
+function palettePicker(settings) {
+    const group = new Adw.ToggleGroup({homogeneous: true});
+    for (const [name, palette] of Object.entries(PALETTES)) {
+        const box = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL, spacing: 6,
+            margin_top: 8, margin_bottom: 8,
+        });
+        const preview = new Gtk.DrawingArea({content_height: 10, content_width: 78,
+            halign: Gtk.Align.CENTER});
+        preview.set_draw_func((_area, cr, width, height) => {
+            const indices = [0, 7, 1, 3, 2];
+            const pitch = (width + 2) / indices.length;
+            indices.forEach((index, i) =>
+                paintGradient(cr, palette.gradients[index], i * pitch, 0, pitch - 2, height));
+        });
+        box.append(preview);
+        box.append(new Gtk.Label({label: palette.label}));
+        group.add(new Adw.Toggle({name, child: box, description: palette.label}));
+    }
+    settings.bind('palette', group, 'active-name', Gio.SettingsBindFlags.DEFAULT);
+    return group;
+}
+
 export default class DaycatPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
-        window.set_default_size(460, 200);
+        window.set_default_size(520, 378);
+        const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
         const page = new Adw.PreferencesPage({title: 'Ruler'});
         const group = new Adw.PreferencesGroup();
+        group.add(hoursRow(settings, window));
         const row = new Adw.ActionRow({
             title: 'Tick position',
             subtitle: 'Hour labels appear on the opposite edge.',
@@ -16,11 +96,17 @@ export default class DaycatPreferences extends ExtensionPreferences {
         const position = new Adw.ToggleGroup({valign: Gtk.Align.CENTER, homogeneous: true});
         position.add(new Adw.Toggle({name: 'bottom', label: 'Bottom'}));
         position.add(new Adw.Toggle({name: 'top', label: 'Top'}));
-        const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
         settings.bind('tick-position', position, 'active-name', Gio.SettingsBindFlags.DEFAULT);
         row.add_suffix(position);
         group.add(row);
         page.add(group);
+
+        const colors = new Adw.PreferencesGroup({
+            title: 'Interval colors',
+            description: 'Events share a color by calendar category or, if none is set, by a title prefix like “Sport:”.',
+        });
+        colors.add(palettePicker(settings));
+        page.add(colors);
         window.add(page);
     }
 }

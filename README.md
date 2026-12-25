@@ -6,12 +6,14 @@ A daily timeline for the GNOME Shell top bar.
 
 ## Features
 
-- A cat tracks the time from 07:00 to 22:00.
+- A cat tracks your chosen hours (default 07:00–22:00).
 - Click to schedule in 15-minute steps.
 - Place five-minute ticks at the top or bottom under **⚙ → Tick position**.
 - GNOME Calendar events sync live and stack when they overlap.
+- Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).
+- Choose Neon, Pastel, Monochrome or Adwaita under **⚙ → Interval colors**.
 - Check off events without changing your calendar.
-- GNOME Pomodoro sessions appear purple while active and red afterward.
+- GNOME Pomodoro sessions appear behind events.
 
 ## Install
 

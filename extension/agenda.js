@@ -11,7 +11,7 @@ import * as ShellEntry from 'resource:///org/gnome/shell/ui/shellEntry.js';
 import {Calendar} from './calendar.js';
 import {colorEvents, paintInterval} from './colors.js';
 import {MAX_LENGTH, TaskStore} from './tasks.js';
-import {END, SPAN, START, STEP, dayKey, overlaps, quarter, time} from './timeline.js';
+import {FULL_DAY, STEP, dayKey, overlaps, time} from './timeline.js';
 
 const {CENTER} = Clutter.ActorAlign;
 
@@ -42,8 +42,6 @@ export class Agenda {
         this._calendar = new Calendar(dir, response => this._receive(response));
         this._menu = menu;
         this._onChange = onChange;
-        this.start = START;
-        this.end = START + STEP;
         this.events = [];
         this.pomodoros = [];
         const body = column('daycat-agenda');
@@ -163,6 +161,24 @@ export class Agenda {
         return row;
     }
 
+    configure(range, palette) {
+        this.range = range;
+        if (!this.day) {
+            this.start = range.start;
+            this.end = this.start + STEP;
+        }
+        if (palette !== this.palette) {
+            this.palette = palette;
+            this.events = colorEvents(this.events, palette);
+            if (this.day)
+                this._render();
+        } else if (this.day) {
+            this._onChange();
+        }
+        if (this._menu.isOpen)
+            this._anchor();
+    }
+
     newDay(date) {
         const follow = !this._menu.isOpen || (this.day === dayKey(this._today) &&
             !this._entry.text && !this._editing);
@@ -187,7 +203,8 @@ export class Agenda {
     }
 
     _anchor() {
-        this._menu.setSourceAlignment((this.start - START + STEP / 2) / SPAN);
+        const slot = this.range.quarter(this.start);
+        this._menu.setSourceAlignment((slot - this.range.start + STEP / 2) / this.range.span);
     }
 
     _showDate(date) {
@@ -232,7 +249,7 @@ export class Agenda {
         this._name = data.name ?? 'No writable default calendar';
         this._partial = data.partial;
         const done = this._store.completed(this.day);
-        this.events = colorEvents(data.events);
+        this.events = colorEvents(data.events, this.palette);
         for (const event of this.events)
             event.done = done.has(event.id);
         this._render();
@@ -241,17 +258,18 @@ export class Agenda {
     }
 
     select(start, fromPanel = false, end = start + this.end - this.start) {
-        if (start < START || start >= END || end <= start)
+        // The agenda can edit the full day, including events crossing a ruler edge.
+        if (start < FULL_DAY.start || start >= FULL_DAY.end || end <= start)
             return;
         this.start = start;
-        this.end = Math.min(end, END);
+        this.end = Math.min(end, FULL_DAY.end);
         this._from.label.text = time(this.start);
         this._until.label.text = time(this.end);
         this._entry.accessible_name = `Event from ${time(start)} to ${time(this.end)}`;
-        enable(this._from.prev, start > START);
-        enable(this._from.next, start < END - STEP);
+        enable(this._from.prev, start > FULL_DAY.start);
+        enable(this._from.next, start < FULL_DAY.end - STEP);
         enable(this._until.prev, this.end > start + STEP);
-        enable(this._until.next, this.end < END);
+        enable(this._until.next, this.end < FULL_DAY.end);
         if (fromPanel)
             this._anchor();
         this._highlight();
@@ -457,7 +475,7 @@ export class Agenda {
             child: content, accessible_name: range, style_class: 'daycat-action daycat-when',
             can_focus: true, y_align: CENTER,
         });
-        when.connect('clicked', () => this.select(quarter(task.start)));
+        when.connect('clicked', () => this.select(FULL_DAY.quarter(task.start)));
         row.add_child(when);
 
         const check = new CheckBox(task.id ? task.text : `Local · ${task.text}`);

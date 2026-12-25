@@ -37,14 +37,32 @@ def standalone(component):
                 KIND.ATTENDEE_PROPERTY, KIND.ORGANIZER_PROPERTY)))
 
 
+def category(component):
+    # libical expands comma-separated categories into individual properties.
+    prop = component.get_first_property(KIND.CATEGORIES_PROPERTY)
+    while prop:
+        name = (prop.get_categories() or '').strip()
+        if name:
+            return name
+        prop = component.get_next_property(KIND.CATEGORIES_PROPERTY)
+    return None
+
+
+def valid_times(start, end):
+    return (type(start) is int and type(end) is int and 0 <= start < end <= 1440
+            and start % 15 == end % 15 == 0)
+
+
 def interval(day, request):
     start, end = request['start'], request['end']
     text = request['text'].strip()
-    if not (type(start) is int and type(end) is int and 420 <= start < end <= 1320
-            and start % 15 == end % 15 == 0 and 0 < len(text) <= 256 and '\0' not in text):
+    if not (valid_times(start, end) and 0 < len(text) <= 256 and '\0' not in text):
         raise ValueError('Check the title and time range.')
     base = datetime.combine(day, time.min)
-    return text, stamp(base + timedelta(minutes=start)), stamp(base + timedelta(minutes=end))
+    begin, finish = (base + timedelta(minutes=t) for t in (start, end))
+    if any(datetime.fromtimestamp(t.timestamp()) != t for t in (begin, finish)):
+        raise ValueError('That time does not exist on this date.')
+    return text, stamp(begin), stamp(finish)
 
 
 class Calendar:
@@ -137,8 +155,9 @@ class Calendar:
                 rid = component.get_first_property(KIND.RECURRENCEID_PROPERTY)
                 key = json.dumps([source, uid, rid.get_value_as_string() if rid else ''])
                 editable = (not client.is_readonly() and standalone(component)
-                            and 420 <= a < b <= 1320 and a % 15 == b % 15 == 0)
+                            and valid_times(a, b))
                 events.append(dict(id=key, start=max(0, a), end=min(1440, b),
+                                   category=category(component),
                                    text=component.get_summary() or 'Untitled event',
                                    version=version(component) if editable else None))
                 return True

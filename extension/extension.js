@@ -7,16 +7,18 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 import {Agenda} from './agenda.js';
+import {PALETTES} from './colors.js';
 import {PanelFit} from './fit.js';
 import {Ruler} from './ruler.js';
-import {dayKey, position, quarter, slotAt} from './timeline.js';
+import {TimeRange, dayKey} from './timeline.js';
 
 export default class Daycat extends Extension {
     enable() {
         this._button = new PanelMenu.Button(0.5, 'Daycat');
         this._button.add_style_class_name('daycat-button');
         // A live upgrade can still have the previous version's metadata.
-        this._ruler = new Ruler(this.getSettings('org.gnome.shell.extensions.daycat.preferences'));
+        const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
+        this._ruler = new Ruler(settings);
         this._button.add_child(this._ruler.actor);
         this._button.connect('motion-event', (_actor, event) => {
             this._ruler.hover(this._slotAt(event));
@@ -45,7 +47,15 @@ export default class Daycat extends Extension {
         this._clock = new GnomeDesktop.WallClock({time_only: true, force_seconds: true});
         this._clock.connectObject('notify::clock', () => this._tick(), this._button);
         Main.panel.addToStatusArea(this.uuid, this._button, 0, 'center');
-        this._tick();
+        const configure = () => {
+            this._range = new TimeRange(settings.get_int('start-hour'), settings.get_int('end-hour'));
+            this._ruler.hover(null);
+            this._agenda.configure(this._range, PALETTES[settings.get_string('palette')]);
+            this._tick();
+        };
+        settings.connectObject('changed::start-hour', configure, 'changed::end-hour', configure,
+            'changed::palette', configure, this._button);
+        configure();
         // Wait for the panel menu manager to grab the keyboard before focusing.
         menu.connect('open-state-changed', (_menu, open) => {
             if (open)
@@ -64,13 +74,13 @@ export default class Daycat extends Extension {
         if (!ok || localY < 0 || localY >= ruler.height || localX < 0 || localX >= ruler.width)
             return null;
         const length = ruler.width - this._fit.theme.scale_factor;
-        return slotAt(Math.min(localX, length), length);
+        return this._range.slotAt(Math.min(localX, length), length);
     }
 
     _tick() {
         const date = GLib.DateTime.new_now_local();
-        this._currentSlot = quarter(date.get_hour() * 60 + date.get_minute());
-        this._ruler.setTime(position(date.get_hour(), date.get_minute(), date.get_second()));
+        this._currentSlot = this._range.quarter(date.get_hour() * 60 + date.get_minute());
+        this._ruler.setTime(this._range.position(date.get_hour(), date.get_minute(), date.get_second()));
         const day = dayKey(date);
         const zone = date.get_timezone().get_identifier();
         if (day !== this._day || zone !== this._zone) {
@@ -81,9 +91,9 @@ export default class Daycat extends Extension {
     }
 
     _refresh() {
-        const {events, pomodoros, start, end, day} = this._agenda;
+        const {events, start, end, day} = this._agenda;
         const selection = this._button.menu.isOpen ? {start, end} : null;
-        this._ruler.update(events, selection, day === this._day, pomodoros);
+        this._ruler.update(this._agenda, selection, day === this._day);
         const remaining = events.filter(event => !event.done).length;
         this._button.accessible_name = `Daycat, ${remaining} remaining on ${day}`;
     }
@@ -92,6 +102,6 @@ export default class Daycat extends Extension {
         this._button.destroy();
         this._agenda.destroy();
         this._button = this._ruler = this._fit = this._clock = this._agenda = null;
-        this._day = this._zone = null;
+        this._range = this._day = this._zone = null;
     }
 }

@@ -1,8 +1,6 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {FIRST, LAST} from './timeline.js';
-
 export const MAX_LENGTH = 256;
 
 export class TaskStore {
@@ -47,7 +45,7 @@ export class TaskStore {
 
     write(day, tasks) {
         const rows = tasks.map(({hour, text, done}) => {
-            if (!Number.isInteger(hour) || hour < FIRST || hour > LAST ||
+            if (!Number.isInteger(hour) || hour < 0 || hour > 23 ||
                 typeof text !== 'string' || !text.trim() || text.includes('\0') ||
                 [...text].length > MAX_LENGTH || typeof done !== 'boolean')
                 throw new Error('Invalid task');

@@ -1,21 +1,23 @@
 import GLib from 'gi://GLib';
 
-import {colorEvents} from '../extension/colors.js';
-import {HOURS, dayKey, digits, lanes, overlaps, panelPadding, position, quarter, slotAt, time} from '../extension/timeline.js';
+import {PALETTES, colorEvents, eventTag} from '../extension/colors.js';
+import {FULL_DAY, STEP, TimeRange, dayKey, digits, overlaps, panelPadding, time} from '../extension/timeline.js';
+
+const ruler = new TimeRange(7, 22);
 
 function equal(actual, expected) {
     if (JSON.stringify(actual) !== JSON.stringify(expected))
         throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
 }
 
-equal(HOURS.map(digits).join(' '), '07 08 09 10 11 12 13 14 15 16 17 18 19 20 21');
-equal(position(6, 59, 59), {hour: 7, progress: 0, resting: true});
-equal(position(7, 0), {hour: 7, progress: 0, resting: false});
-equal(position(16, 22), {hour: 16, progress: 562 / 900, resting: false});
-equal(position(21, 59, 59), {hour: 21, progress: 53999 / 54000, resting: false});
-equal(position(22, 0), {hour: 21, progress: 1, resting: true});
-equal(position(23, 59), {hour: 21, progress: 1, resting: true});
-equal(position(0, 0), {hour: 7, progress: 0, resting: true});
+equal(ruler.hours.map(digits).join(' '), '07 08 09 10 11 12 13 14 15 16 17 18 19 20 21');
+equal(ruler.position(6, 59, 59), {hour: 7, progress: 0, resting: true});
+equal(ruler.position(7, 0), {hour: 7, progress: 0, resting: false});
+equal(ruler.position(16, 22), {hour: 16, progress: 562 / 900, resting: false});
+equal(ruler.position(21, 59, 59), {hour: 21, progress: 53999 / 54000, resting: false});
+equal(ruler.position(22, 0), {hour: 21, progress: 1, resting: true});
+equal(ruler.position(23, 59), {hour: 21, progress: 1, resting: true});
+equal(ruler.position(0, 0), {hour: 7, progress: 0, resting: true});
 
 equal(panelPadding(3840, 2000, 1), 200);
 equal(panelPadding(3840, 3107, 1), 311);
@@ -26,10 +28,10 @@ equal(panelPadding(3840, 250, 1), 0);
 equal(panelPadding(3840, 2000, 2), 16);
 
 // The last second of an hour has exactly the same spacing as every other second.
-const duration = HOURS.length * 3600;
+const duration = ruler.hours.length * 3600;
 for (let t = 0; t < duration; t++) {
     const hour = 7 + Math.floor(t / 3600);
-    const cat = position(hour, Math.floor(t / 60) % 60, t % 60);
+    const cat = ruler.position(hour, Math.floor(t / 60) % 60, t % 60);
     equal(cat.hour, hour);
     equal(cat.progress, t / duration);
 }
@@ -40,20 +42,39 @@ for (const length of [315, 420, 577, 1496, 2047, 3090]) {
         const slot = 420 + 15 * q;
         const x = Math.round(length * q / 60);
         const next = Math.round(length * (q + 1) / 60);
-        equal(slotAt(x, length), slot);
-        equal(slotAt(next - 0.01, length), slot);
-        const cat = position(Math.floor(slot / 60), slot % 60);
+        equal(ruler.slotAt(x, length), slot);
+        equal(ruler.slotAt(next - 0.01, length), slot);
+        const cat = ruler.position(Math.floor(slot / 60), slot % 60);
         if (Math.abs(cat.progress * length - x) > 0.50001)
             throw new Error('Cat and ruler disagree');
     }
-    equal(slotAt(length, length), 1305);
-    equal(slotAt(-1, length), null);
-    equal(slotAt(length + 1, length), null);
+    equal(ruler.slotAt(length, length), 1305);
+    equal(ruler.slotAt(-1, length), null);
+    equal(ruler.slotAt(length + 1, length), null);
 }
-equal(slotAt(0, 0), null);
-equal(quarter(419), 420);
-equal(quarter(982), 975);
-equal(quarter(1439), 1305);
+equal(ruler.slotAt(0, 0), null);
+equal(ruler.quarter(419), 420);
+equal(ruler.quarter(982), 975);
+equal(ruler.quarter(1439), 1305);
+for (const range of [FULL_DAY, new TimeRange(9, 17), new TimeRange(23, 24), new TimeRange(0, 1)]) {
+    equal(range.slotAt(0, 1729), range.start);
+    equal(range.slotAt(1729, 1729), range.end - STEP);
+    equal(range.position(range.hours[0], 0).progress, 0);
+    equal(range.position(range.hours.at(-1), 59, 59).resting, false);
+    equal(range.position(range.end / 60, 0).progress, 1);
+    for (let minute = range.start; minute < range.end; minute += STEP) {
+        const x = Math.round((minute - range.start) * 1729 / range.span);
+        equal(range.slotAt(x, 1729), minute);
+    }
+}
+equal(new TimeRange(20, 7).hours, [20]);
+equal(new TimeRange(9, 17).position(13, 0).progress, 0.5);
+equal(new TimeRange(9, 17).lanes([
+    {start: 460, end: 540}, {start: 510, end: 555}, {start: 915, end: 1100},
+    {start: 1020, end: 1200},
+]), [[{start: 540, end: 555}, {start: 915, end: 1020}]]);
+equal(time(0), '00:00');
+equal(time(1440), '24:00');
 equal(time(435), '07:15');
 equal(time(1305), '21:45');
 equal(time(1320), '22:00');
@@ -68,24 +89,58 @@ const events = [
 equal(overlaps(events[0], 420), false);
 equal(overlaps(events[0], 465), true);
 equal(overlaps(events[0], 480), false);
-equal(lanes(events), [
+equal(ruler.lanes(events), [
     [{start: 420, end: 435, done: false}, events[0], {start: 1315, end: 1320, done: true}],
     [events[2]],
 ]);
-equal(lanes([]), []);
+equal(ruler.lanes([]), []);
 
-// Exercise neighboring events whose IDs initially select the same gradient.
+// Overlapping events without tags get distinct colors while space permits.
 const meetings = ['a', 'g', 'm', 's'].map((id, i) => ({
     id, start: 410 + i * 15, end: 500, done: false,
 }));
 const colored = colorEvents(meetings);
 equal(new Set(colored.map(event => event.gradient)).size, meetings.length);
 equal(colorEvents(meetings), colored);
-equal(lanes(colored)[0][0].gradient, colored[0].gradient);
+equal(ruler.lanes(colored)[0][0].gradient, colored[0].gradient);
 equal(meetings[0].gradient, undefined);
 equal(colorEvents(Array.from({length: 12}, (_, id) => ({
     id: String(id), start: 600, end: 620,
 }))).length, 12);
+
+equal(eventTag({text: '  Sport : Tennis'}), 'sport');
+equal(eventTag({text: 'Work: Standup', category: '  Sport  '}), 'sport');
+equal(eventTag({text: 'SPORT:Run at 09:00', category: ' '}), 'sport');
+equal(eventTag({text: 'École  du soir: Leçon'}), 'école du soir');
+for (const text of ['https://example.com', 'Dentist at 10:30', '12:30 lunch', 'Untitled', ':'])
+    equal(eventTag({text}), '');
+const tagged = [
+    {id: 'one', start: 540, end: 600, text: 'Sport: Tennis'},
+    {id: 'two', start: 555, end: 585, text: 'work: meeting'},
+    {id: 'three', start: 560, end: 565, text: 'SPORT: Run', done: true},
+    {id: 'four', start: 560, end: 590, text: 'Other'},
+];
+equal(Object.keys(PALETTES), ['neon', 'pastel', 'monochrome', 'adwaita']);
+const sportColors = new Set();
+for (const palette of Object.values(PALETTES)) {
+    const [tennis, work, run, other] = colorEvents(tagged, palette);
+    const [later] = colorEvents([{id: 'another day', text: 'Team: Walk', category: 'sport'}], palette);
+    equal(tennis.gradient, run.gradient);
+    equal(tennis.gradient, run.completedGradient);
+    equal(tennis.gradient, later.gradient);
+    equal(tennis.gradient === work.gradient, false);
+    equal(other.gradient === work.gradient || other.gradient === tennis.gradient, false);
+    const apart = colorEvents([tagged[0], ...Array.from({length: 16}, (_, id) => ({
+        id: String(id), start: 600 + id * 20, end: 615 + id * 20,
+    }))], palette);
+    equal(apart.slice(1).some(item => item.gradient === tennis.gradient), false);
+    sportColors.add(tennis.gradient);
+}
+equal(sportColors.size, 4);
+for (const rgb of PALETTES.monochrome.gradients.flat()) {
+    equal(rgb >> 16, rgb & 255);
+    equal((rgb >> 8) & 255, rgb & 255);
+}
 
 const local = GLib.TimeZone.new_identifier('Europe/Brussels');
 const evening = GLib.DateTime.new(local, 2026, 12, 31, 23, 59, 0);
