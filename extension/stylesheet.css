@@ -78,3 +78,25 @@
 .daycat-row .daycat-when:selected { background-color: rgba(235, 165, 64, 0.21); }
 .daycat-row .daycat-action StIcon { icon-size: 14px; }
 .daycat-notice { padding: 0 6px; }
+
+.daycat-context {
+    color: white;
+    background-color: rgba(25, 25, 29, 0.94);
+    border: 2px solid rgba(255, 255, 255, 0.26);
+    border-radius: 20px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    padding: 1px;
+    font-weight: bold;
+    font-size: 0.95em;
+}
+.daycat-context-toggle, .daycat-context-more { padding: 6px 9px; border-radius: 20px; }
+.daycat-context-toggle:hover, .daycat-context-more:hover,
+.daycat-context-toggle:focus, .daycat-context-more:focus { background-color: #505057; }
+.daycat-context-content { spacing: 6px; }
+.daycat-context StIcon { icon-size: 15px; }
+.daycat-context-heading { padding: 5px 14px 0; font-weight: bold; }
+.daycat-context-status { padding: 2px 14px 8px; font-size: 0.9em; }
+.daycat-context-list { width: 252px; max-height: 284px; }
+.daycat-context-choice { border-radius: 9px; padding: 8px 14px; }
+.daycat-context-choice:hover, .daycat-context-choice:focus { background-color: rgba(144, 148, 157, 0.2); }
+.daycat-context-dot { width: 10px; height: 10px; border-radius: 5px; }

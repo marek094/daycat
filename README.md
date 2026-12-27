@@ -11,6 +11,8 @@ A daily timeline for the GNOME Shell top bar.
 - Place five-minute ticks at the top or bottom under **⚙ → Tick position**.
 - GNOME Calendar events sync live and stack when they overlap.
 - Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).
+- Press **Super** and hover a window. **Add to …** beside **×** toggles the current calendar tag.
+- Use **▾** to check multiple tags from the last 30 days. Marks last until the window closes or Daycat reloads.
 - Choose Neon, Pastel, Monochrome or Adwaita under **⚙ → Interval colors**.
 - Check off events without changing your calendar.
 - Show live and recorded sessions from **GNOME Pomodoro**, **Focus Timer**, or both behind calendar events.

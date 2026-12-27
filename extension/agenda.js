@@ -251,6 +251,10 @@ export class Agenda {
             this._updateHeader();
     }
 
+    recentContexts(callback) {
+        this._calendar.send({op: 'contexts', day: dayKey(this._today)}, callback);
+    }
+
     open(start) {
         this.start = start;
         this._anchor();

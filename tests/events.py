@@ -117,6 +117,31 @@ def test():
     print('Calendar integration tests passed')
 
 
+def test_contexts():
+    # Today plus 29 previous local dates. UTC offset changes during this range.
+    send('watch', day='2027-04-15')
+    external('too-old', '20270316T220000Z', '20270316T230000Z', 'CATEGORIES:Old\r\n')
+    external('first', '20270316T230000Z', '20270317T000000Z', 'CATEGORIES:Work,Other\r\n')
+    external('Workshop: Paper', '20270401T100000Z', '20270401T110000Z')
+    external('repeating', '20270405T090000Z', '20270405T100000Z',
+             'CATEGORIES:Sport\r\nRRULE:FREQ=DAILY;COUNT=4\r\n')
+    external('cancelled', '20270414T090000Z', '20270414T100000Z',
+             'STATUS:CANCELLED\r\nCATEGORIES:Cancelled\r\n')
+    external('today', '20270415T210000Z', '20270415T220000Z', 'CATEGORIES:Family\r\n')
+    external('tomorrow', '20270415T220000Z', '20270415T230000Z', 'CATEGORIES:Future\r\n')
+    # Browsing the agenda on another date must not change the history range.
+    send('watch', day='2027-04-16')
+    reply = send('contexts', day='2027-04-15')
+    assert not reply['partial'] and 'events' not in reply
+    assert reply['contexts'] == [
+        {'category': 'Family'}, {'category': 'Sport'},
+        {'text': 'Workshop: Paper'}, {'category': 'Work'},
+    ], reply
+    external('still-watched', '20270416T090000Z', '20270416T100000Z')
+    receive(lambda data: data.get('day') == '2027-04-16' and len(data.get('events', [])) == 2)
+    print('Calendar context history passed')
+
+
 def show_timer(app, enabled):
     subprocess.run(['gsettings', 'set', 'org.gnome.shell.extensions.daycat.preferences',
                     'show-' + app, str(enabled).lower()], check=True)
@@ -226,6 +251,7 @@ with subprocess.Popen(['/usr/bin/python3', 'extension/calendar.py'], stdin=subpr
                       stdout=subprocess.PIPE, bufsize=0) as helper:
     try:
         test()
+        test_contexts()
         test_live_timers()
         test_pomodoros()
     finally:

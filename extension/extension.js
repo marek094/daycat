@@ -9,6 +9,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import {Agenda} from './agenda.js';
 import {PALETTES} from './colors.js';
 import {PanelFit} from './fit.js';
+import {WindowContexts} from './overview.js';
 import {Ruler} from './ruler.js';
 import {TimeRange, dayKey} from './timeline.js';
 
@@ -31,6 +32,7 @@ export default class Daycat extends Extension {
 
         const {menu} = this._button;
         this._agenda = new Agenda(menu, this.dir, () => this._refresh(), this.uuid);
+        this._contexts = new WindowContexts(this._button, this._agenda);
         // Capture a new quarter before the menu manager handles outside clicks.
         menu.actor.connect('captured-event', (_actor, event) => {
             if (event.type() === Clutter.EventType.BUTTON_PRESS ||
@@ -79,21 +81,32 @@ export default class Daycat extends Extension {
 
     _tick() {
         const date = GLib.DateTime.new_now_local();
-        this._currentSlot = this._range.quarter(date.get_hour() * 60 + date.get_minute());
+        const minute = date.get_hour() * 60 + date.get_minute();
+        this._currentSlot = this._range.quarter(minute);
         this._ruler.setTime(this._range.position(date.get_hour(), date.get_minute(), date.get_second()));
         const day = dayKey(date);
         const zone = date.get_timezone().get_identifier();
+        const changed = minute !== this._minute;
+        this._minute = minute;
         if (day !== this._day || zone !== this._zone) {
             this._day = day;
             this._zone = zone;
             this._agenda.newDay(date);
+        } else if (changed) {
+            this._updateContext();
         }
+    }
+
+    _updateContext() {
+        const {events, day} = this._agenda;
+        this._contexts.update(day === this._day ? events : [], this._minute);
     }
 
     _refresh() {
         const {events, start, end, day} = this._agenda;
         const selection = this._button.menu.isOpen ? {start, end} : null;
         this._ruler.update(this._agenda, selection, day === this._day);
+        this._updateContext();
         const remaining = events.filter(event => !event.done).length;
         this._button.accessible_name = `Daycat, ${remaining} remaining on ${day}`;
     }
@@ -102,6 +115,7 @@ export default class Daycat extends Extension {
         this._button.destroy();
         this._agenda.destroy();
         this._button = this._ruler = this._fit = this._clock = this._agenda = null;
+        this._contexts = this._minute = null;
         this._range = this._day = this._zone = null;
     }
 }

@@ -23,6 +23,7 @@ test: pack
 	glib-compile-schemas --strict --targetdir=build/test/schemas extension/schemas
 	G_DEBUG=fatal-warnings GSETTINGS_BACKEND=memory DAYCAT_DIR=build/test gjs -m tests/tasks.js
 	gjs -m tests/timeline.js
+	gjs -m tests/contexts.js
 	PYTHONPATH=extension /usr/bin/python3 -B tests/focus.py
 	python3 tests/layout.py
 	unzip -tq $(BUNDLE)

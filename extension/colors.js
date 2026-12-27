@@ -67,7 +67,7 @@ export const PALETTES = {
     },
 };
 
-export function eventTag(event) {
+export function eventTagLabel(event) {
     // Match "Sport: Run" and "Sport:Run", skipping URLs and clock times.
     let tag = event.category?.trim();
     if (!tag) {
@@ -76,7 +76,11 @@ export function eventTag(event) {
             return '';
         tag = match[1];
     }
-    return tag.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+    return tag.normalize('NFKC').trim().replace(/\s+/gu, ' ');
+}
+
+export function eventTag(event) {
+    return eventTagLabel(event).toLowerCase();
 }
 
 function colorIndex(key, count) {
@@ -86,13 +90,17 @@ function colorIndex(key, count) {
     return (hash >>> 24) % count;
 }
 
+export function tagGradient(key, palette) {
+    return palette.gradients[colorIndex(key, palette.gradients.length)];
+}
+
 export function colorEvents(events, palette = PALETTES.neon) {
     const {gradients} = palette;
     // Reserve category colors first. They depend only on the tag, even on a
     // different date or when several events with the same tag overlap.
     const colored = events.map(event => {
         const tag = eventTag(event);
-        const gradient = tag ? gradients[colorIndex(tag, gradients.length)] : null;
+        const gradient = tag ? tagGradient(tag, palette) : null;
         return {...event, gradient, completedGradient: gradient ?? palette.complete};
     });
     const reserved = new Set(colored.map(event => event.gradient).filter(Boolean));

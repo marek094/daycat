@@ -140,6 +140,38 @@ class Calendar:
         instant = value.as_timet_with_zone(value.get_timezone() or self.zone)
         return int((datetime.fromtimestamp(instant) - self.begin).total_seconds() // 60)
 
+    def contexts(self, today):
+        # A separate, read-only range query leaves the live agenda view alone.
+        if not self.day:
+            return dict(contexts=[], partial=True)
+        first = datetime.combine(today - timedelta(days=29), time.min)
+        until = datetime.combine(today + timedelta(days=1), time.min)
+        begin, finish = int(first.timestamp()), int(until.timestamp())
+        latest = {}
+        failed = self.unavailable
+
+        def instance(component, start, end, *_):
+            if component.get_status() == ICal.PropertyStatus.CANCELLED:
+                return True
+            when = start.as_timet_with_zone(start.get_timezone() or self.zone)
+            if when >= finish or end.as_timet_with_zone(end.get_timezone() or self.zone) <= begin:
+                return True
+            name = category(component)
+            # Use the same title parser as the ruler. Skip ordinary titles.
+            text = component.get_summary() or ''
+            if name or ':' in text:
+                candidate = ('category', name) if name else ('text', text)
+                latest[candidate] = max(when, latest.get(candidate, when))
+            return True
+
+        for client in self.clients.values():
+            try:
+                client.generate_instances_sync(begin, finish, None, instance, None)
+            except GLib.Error:
+                failed = True
+        ordered = sorted(latest, key=latest.get, reverse=True)
+        return dict(contexts=[{key: value} for key, value in ordered], partial=failed)
+
     def snapshot(self):
         events = []
         failed = self.unavailable
@@ -240,7 +272,9 @@ def main():
             request = json.loads(line)
             reply = {'request': request['request']}
             try:
-                if request['op'] == 'watch':
+                if request['op'] == 'contexts':
+                    reply.update(calendar.contexts(date.fromisoformat(request['day'])))
+                elif request['op'] == 'watch':
                     day = date.fromisoformat(request['day'])
                     reply['pomodoros'] = pomodoro.watch(day)
                     calendar.watch(day)
@@ -250,7 +284,7 @@ def main():
                 reply['error'] = str(exc)
             except (GLib.Error, KeyError):
                 reply['error'] = 'Calendar could not save the change.'
-            if calendar.day:
+            if calendar.day and request['op'] != 'contexts':
                 reply.update(calendar.snapshot())
             send(reply)
         return GLib.SOURCE_CONTINUE
