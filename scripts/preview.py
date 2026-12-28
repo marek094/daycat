@@ -19,7 +19,8 @@ DASH = 'dash-to-panel@jderose9.github.com'
 
 def configure(dash):
     shutil.copytree(dash, EXTENSIONS / DASH)
-    (EXTENSIONS.parent / 'update-check-50').touch()
+    major = subprocess.check_output(['gnome-shell', '--version'], text=True).split()[-1].split('.')[0]
+    (EXTENSIONS.parent / f'update-check-{major}').touch()
     version = json.loads((dash / 'metadata.json').read_text())['version']
     left = ['showAppsButton', 'leftBox', 'taskbar']
     right = ['activitiesButton', 'dateMenu', 'rightBox', 'systemMenu', 'desktopButton']
@@ -74,13 +75,13 @@ def preview(devkit):
     shutil.copytree(SOURCE, target)
     shutil.copytree(ROOT / 'build/typelibs', target / 'typelibs')
     subprocess.run(['glib-compile-schemas', '--strict', target / 'schemas'], check=True)
-    shell = subprocess.Popen(['gnome-shell', '--wayland', '--no-x11', '--devkit',
+    shell = subprocess.Popen(['gnome-shell', '--wayland', '--no-x11', '--devkit' if devkit else '--nested',
                               '--wayland-display', 'daycat-preview'], stdout=sys.stderr)
     viewer = None
     try:
         # Mutter starts its own system helper. Start the project copy explicitly
         # on machines where the system helper isn't installed.
-        if devkit != Path('/usr/libexec/mutter-devkit'):
+        if devkit and devkit != Path('/usr/libexec/mutter-devkit'):
             subprocess.run(['gdbus', 'wait', '--session', '--timeout=10',
                             'org.gnome.Mutter.Devkit'], check=True)
             viewer = subprocess.Popen([devkit], stdout=sys.stderr)
@@ -101,7 +102,8 @@ def preview(devkit):
 def main():
     if HOME != Path(os.environ['XDG_RUNTIME_DIR']) or not HOME.name.startswith('daycat-preview.'):
         raise SystemExit('Use ./symulate.sh to create a private test session.')
-    dash, devkit = map(Path, sys.argv[1:])
+    dash = Path(sys.argv[1])
+    devkit = Path(sys.argv[2]) if sys.argv[2] else None
     configure(dash)
     while preview(devkit):
         time.sleep(0.25)

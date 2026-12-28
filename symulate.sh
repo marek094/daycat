@@ -20,7 +20,10 @@ dash_dir="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$dash"
 
 # Prefer the system helper. On Ubuntu extract only the devkit into build/.
 kit=/usr/libexec/mutter-devkit
-if [[ ! -x $kit ]]; then
+if ! gnome-shell --help | grep -q -- '--devkit'; then
+    # GNOME 46 includes the nested compositor in Shell itself.
+    kit=''
+elif [[ ! -x $kit ]]; then
     kit=$PWD/build/devkit/usr/libexec/mutter-devkit
     if [[ ! -x $kit ]]; then
         echo 'Fetching Ubuntu’s mutter-dev-bin into build/devkit (no sudo).'

@@ -95,6 +95,7 @@ def test():
     receive(lambda data: len(data['events']) == 1)
 
     external('allday', '20270115', '20270116')
+    external('cancelled', '20270115T100000Z', '20270115T110000Z', 'STATUS:CANCELLED\r\n')
     external('overnight', '20270114T213000Z', '20270115T073000Z')
     external('series', '20270114T090000Z', '20270114T100000Z', 'RRULE:FREQ=DAILY;COUNT=3\r\n')
     events = send('watch')['events']

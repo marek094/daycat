@@ -17,7 +17,7 @@ A daily timeline for the GNOME Shell top bar.
 
 ## Install
 
-Requires GNOME Shell 50, GNOME Calendar, Evolution Data Server, Make, GJS, unzip, and Python 3 with PyGObject.
+Requires GNOME Shell 46 or 50, GNOME Calendar, Evolution Data Server, Make, GJS, unzip, and Python 3 with PyGObject.
 
 ```sh
 git clone https://github.com/marek094/daycat.git

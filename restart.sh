@@ -59,7 +59,7 @@ fi
 echo "Installed Daycat build $revision."
 
 if ! grep -Fxq "$uuid" <<< "$extensions"; then
-    # GNOME 50 has no session-bus method for discovering a new local UUID.
+    # GNOME Shell has no session-bus method for discovering a new local UUID.
     # Register it once via the user's own Looking Glass developer console.
     uri=$(python3 -c 'from pathlib import Path; print(Path("scripts/register.js").resolve().as_uri())')
     echo 'This session has not discovered Daycat yet. No sign-out is needed.'

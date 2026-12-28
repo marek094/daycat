@@ -33,7 +33,12 @@ function enable(button, enabled) {
 }
 
 function column(styleClass) {
-    return new St.BoxLayout({style_class: styleClass, orientation: Clutter.Orientation.VERTICAL});
+    const box = new St.BoxLayout({style_class: styleClass});
+    if ('orientation' in box)
+        box.orientation = Clutter.Orientation.VERTICAL;
+    else
+        box.vertical = true;
+    return box;
 }
 
 export class Agenda {

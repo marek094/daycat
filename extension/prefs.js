@@ -1,5 +1,6 @@
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
@@ -59,8 +60,33 @@ function hoursRow(settings, window) {
     return row;
 }
 
+// Linked GTK buttons also work on GNOME 46, before Adw.ToggleGroup.
+function choices(settings, key) {
+    const group = new Gtk.Box({homogeneous: true, valign: Gtk.Align.CENTER});
+    group.add_css_class('linked');
+    const actions = new Gio.SimpleActionGroup();
+    actions.add_action(settings.create_action(key));
+    group.insert_action_group('daycat', actions);
+    return {
+        group,
+        add(name, label, child = null) {
+            const button = new Gtk.ToggleButton({
+                action_target: new GLib.Variant('s', name),
+                action_name: `daycat.${key}`,
+            });
+            if (child) {
+                button.child = child;
+                button.update_property([Gtk.AccessibleProperty.LABEL], [label]);
+            } else {
+                button.label = label;
+            }
+            group.append(button);
+        },
+    };
+}
+
 function palettePicker(settings) {
-    const group = new Adw.ToggleGroup({homogeneous: true});
+    const picker = choices(settings, 'palette');
     for (const [name, palette] of Object.entries(PALETTES)) {
         const box = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL, spacing: 6,
@@ -76,10 +102,9 @@ function palettePicker(settings) {
         });
         box.append(preview);
         box.append(new Gtk.Label({label: palette.label}));
-        group.add(new Adw.Toggle({name, child: box, description: palette.label}));
+        picker.add(name, palette.label, box);
     }
-    settings.bind('palette', group, 'active-name', Gio.SettingsBindFlags.DEFAULT);
-    return group;
+    return picker.group;
 }
 
 export default class DaycatPreferences extends ExtensionPreferences {
@@ -93,11 +118,10 @@ export default class DaycatPreferences extends ExtensionPreferences {
             title: 'Tick position',
             subtitle: 'Hour labels appear on the opposite edge.',
         });
-        const position = new Adw.ToggleGroup({valign: Gtk.Align.CENTER, homogeneous: true});
-        position.add(new Adw.Toggle({name: 'bottom', label: 'Bottom'}));
-        position.add(new Adw.Toggle({name: 'top', label: 'Top'}));
-        settings.bind('tick-position', position, 'active-name', Gio.SettingsBindFlags.DEFAULT);
-        row.add_suffix(position);
+        const position = choices(settings, 'tick-position');
+        position.add('bottom', 'Bottom');
+        position.add('top', 'Top');
+        row.add_suffix(position.group);
         group.add(row);
         page.add(group);
 

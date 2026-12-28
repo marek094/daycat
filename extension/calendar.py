@@ -145,7 +145,9 @@ class Calendar:
         failed = self.unavailable
         for source, client in self.clients.items():
             def instance(component, start, end, *_):
-                if start.is_date() or component.get_status() == ICal.PropertyStatus.CANCELLED:
+                # Older libical returns an invalid enum when STATUS is absent.
+                status = component.get_first_property(KIND.STATUS_PROPERTY)
+                if start.is_date() or (status and status.get_status() == ICal.PropertyStatus.CANCELLED):
                     return True
                 a, b = self.minutes(start), self.minutes(end)
                 if a >= 1440 or b <= 0:

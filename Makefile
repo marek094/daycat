@@ -30,5 +30,5 @@ test: pack
 	unzip -p $(BUNDLE) 'app/*/prefs.js' | cmp - extension/prefs.js
 
 install: test
-	gnome-extensions install --print-uuid $(BUNDLE)
+	gnome-extensions install $(BUNDLE)
 	gjs -m scripts/enable.js

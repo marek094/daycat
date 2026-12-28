@@ -1,4 +1,4 @@
-// One-time discovery from GNOME 50's Looking Glass for a new local install.
+// One-time discovery from GNOME Shell's Looking Glass for a new local install.
 // Register only Daycat. The normal extension manager then owns its lifecycle.
 import Gio from 'gi://Gio';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
