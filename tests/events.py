@@ -1,5 +1,6 @@
 """Integration with an independent EDS client on the test bus."""
 
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import gi
 gi.require_version('ECal', '2.0')
 gi.require_version('EDataServer', '1.2')
 gi.require_version('ICalGLib', '3.0')
-from gi.repository import ECal, EDataServer as EDS, ICalGLib as ICal
+from gi.repository import ECal, EDataServer as EDS, Gio, GLib, ICalGLib as ICal
 
 if not (Path.home().name.startswith('daycat-calendar.') and
         str(Path.home()) == os.environ.get('XDG_RUNTIME_DIR') and
@@ -24,7 +25,11 @@ if not (Path.home().name.startswith('daycat-calendar.') and
 def receive(condition):
     until = time.monotonic() + 6
     last = None
+    context = GLib.MainContext.default()
     while time.monotonic() < until:
+        # Serve timer properties on the test bus while waiting for the helper.
+        while context.pending():
+            context.iteration(False)
         if select.select([helper.stdout], [], [], 0.3)[0]:
             line = helper.stdout.readline()
             assert line, 'Calendar helper exited'
@@ -112,22 +117,105 @@ def test():
     print('Calendar integration tests passed')
 
 
+def show_timer(app, enabled):
+    subprocess.run(['gsettings', 'set', 'org.gnome.shell.extensions.daycat.preferences',
+                    'show-' + app, str(enabled).lower()], check=True)
+
+
 def test_pomodoros():
     # Simulate GNOME Pomodoro committing a session while the agenda is open.
     path = Path.home() / '.local/share/gnome-pomodoro/database.sqlite'
     path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path)
-    db.execute('PRAGMA journal_mode=WAL')
-    db.execute('CREATE TABLE entries ("datetime-local-string", "state-name", elapsed)')
+    gnome = sqlite3.connect(path)
+    gnome.execute('PRAGMA journal_mode=WAL')
+    gnome.execute('CREATE TABLE entries ("datetime-local-string", "state-name", elapsed)')
     assert send('watch')['pomodoros'] == []
-    db.execute("INSERT INTO entries VALUES ('2027-01-15T12:15:00', 'pomodoro', 1500)")
-    db.commit()
+    gnome.execute("INSERT INTO entries VALUES ('2027-01-15T12:15:00', 'pomodoro', 1500)")
+    gnome.commit()
     update = receive(lambda data: bool(data.get('pomodoros')))
     assert update == dict(day='2027-01-15', pomodoros=[dict(start=735, end=760)])
     assert send('watch', day='2027-01-16')['pomodoros'] == []
     assert send('watch')['pomodoros'] == update['pomodoros']
+
+    path = Path.home() / '.var/app/io.github.focustimerhq.FocusTimer/data/focus-timer/database.sqlite'
+    path.parent.mkdir(parents=True)
+    db = sqlite3.connect(path)
+    db.execute('PRAGMA journal_mode=WAL')
+    db.execute('CREATE TABLE stats (date, "offset", duration, category)')
+    db.execute("INSERT INTO stats VALUES ('2027-01-15', 44100000000, 1500000000, 'pomodoro')")
+    db.commit()
+    assert send('watch')['pomodoros'] == update['pomodoros']
+    db.execute("INSERT INTO stats VALUES ('2027-01-15', 46800000000, 1500000000, 'pomodoro')")
+    db.commit()
+    update = receive(lambda data: len(data.get('pomodoros', [])) == 2)
+    assert update['pomodoros'][-1] == dict(start=780, end=805)
     db.close()
-    print('Pomodoro history updates passed')
+
+    # A native install has partially overlapping history alongside Flatpak.
+    path = Path.home() / '.local/share/focus-timer/database.sqlite'
+    path.parent.mkdir(parents=True)
+    db = sqlite3.connect(path)
+    db.execute('CREATE TABLE stats (date, "offset", duration, category)')
+    db.execute("INSERT INTO stats VALUES ('2027-01-15', 45000000000, 900000000, 'pomodoro')")
+    db.commit()
+    db.close()
+    # This GNOME session extends past the end of the Flatpak session.
+    gnome.execute("INSERT INTO entries VALUES ('2027-01-15T13:20:00', 'pomodoro', 1200)")
+    gnome.commit()
+    gnome.close()
+    both = [dict(start=735, end=765), dict(start=780, end=820)]
+    assert send('watch')['pomodoros'] == both
+    show_timer('focus-timer', False)
+    receive(lambda data: data.get('pomodoros') == [dict(start=735, end=760), dict(start=800, end=820)])
+    show_timer('gnome-pomodoro', False)
+    receive(lambda data: data.get('pomodoros') == [])
+    show_timer('focus-timer', True)
+    receive(lambda data: data.get('pomodoros') == [dict(start=735, end=765), dict(start=780, end=805)])
+    show_timer('gnome-pomodoro', True)
+    receive(lambda data: data.get('pomodoros') == both)
+    print('Timer history and source selection tests passed')
+
+
+def test_live_timers():
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+
+    def serve(name, interface, properties):
+        xml = ''.join(f'<property name="{key}" type="{value.get_type_string()}" access="read"/>'
+                      for key, value in properties.items())
+        node = Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{interface}">{xml}</interface></node>')
+        register = getattr(bus, 'register_object_with_closures2', bus.register_object)
+        register('/' + name.replace('.', '/'), node.interfaces[0], None,
+                 lambda conn, sender, path, iface, key: properties[key], None)
+        return Gio.bus_own_name_on_connection(bus, name, Gio.BusNameOwnerFlags.NONE, None, None)
+
+    now = datetime.now()
+    day = now.date().isoformat()
+    send('watch', day=day)
+    state = GLib.Variant('s', 'pomodoro')
+    gnome = serve('org.gnome.Pomodoro', 'org.gnome.Pomodoro', {
+        'State': state, 'Elapsed': GLib.Variant('d', 60), 'StateDuration': GLib.Variant('d', 1500),
+        'IsPaused': GLib.Variant('b', False),
+    })
+    # Keep the second interval separate from the first at any time of day.
+    start = now.replace(hour=6 if now.hour >= 12 else 18, minute=0, second=0, microsecond=0)
+    focus = serve('io.github.focustimerhq.FocusTimer', 'io.github.focustimerhq.FocusTimer.Timer', {
+        'State': state, 'StartedTime': GLib.Variant('x', int(start.timestamp() * 1_000_000)),
+        'Duration': GLib.Variant('x', 1_500_000_000), 'Offset': GLib.Variant('x', 0),
+        'PausedTime': GLib.Variant('x', -1), 'FinishedTime': GLib.Variant('x', -1),
+    })
+    live = receive(lambda data: sum(row.get('active', False) for row in data.get('pomodoros', [])) == 2)
+    second = dict(start=start.hour * 60, end=start.hour * 60 + 25, active=True)
+    assert second in live['pomodoros']
+    first = next(row for row in live['pomodoros'] if row.get('active') and row != second)
+    show_timer('gnome-pomodoro', False)
+    receive(lambda data: data.get('pomodoros') == [second])
+    show_timer('gnome-pomodoro', True)
+    receive(lambda data: data.get('pomodoros') == live['pomodoros'])
+    Gio.bus_unown_name(focus)
+    receive(lambda data: data.get('pomodoros') == [first])
+    Gio.bus_unown_name(gnome)
+    receive(lambda data: data.get('pomodoros') == [])
+    print('Simultaneous live timers passed')
 
 
 registry = EDS.SourceRegistry.new_sync(None)
@@ -138,6 +226,7 @@ with subprocess.Popen(['/usr/bin/python3', 'extension/calendar.py'], stdin=subpr
                       stdout=subprocess.PIPE, bufsize=0) as helper:
     try:
         test()
+        test_live_timers()
         test_pomodoros()
     finally:
         helper.stdin.close()

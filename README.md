@@ -13,7 +13,7 @@ A daily timeline for the GNOME Shell top bar.
 - Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).
 - Choose Neon, Pastel, Monochrome or Adwaita under **⚙ → Interval colors**.
 - Check off events without changing your calendar.
-- GNOME Pomodoro sessions appear behind events.
+- Show live and recorded sessions from **GNOME Pomodoro**, **Focus Timer**, or both behind calendar events.
 
 ## Install
 
@@ -42,17 +42,31 @@ Follow any first-run instructions. Rerun `./restart.sh` after updating.
 
 With Dash to Panel, set **Center box → Monitor Center** and move **Date menu** to the right.
 
-### GNOME Pomodoro (optional)
+### GNOME Pomodoro and Focus Timer (optional)
 
-On **Ubuntu 24.04 LTS**, install GNOME Pomodoro from Ubuntu’s Universe repository.
+In **⚙ → Focus sessions**, switch **GNOME Pomodoro** and **Focus Timer** on or off independently. Both are on by default. Daycat works with either app alone, both together, or no timer.
+
+When both are on, Daycat combines their histories and live sessions on the ruler. Overlapping time appears once, with the live color wherever a session is active. Breaks are excluded. Daycat reads the databases in place, so you can switch apps without copying or changing your history.
+
+#### GNOME Pomodoro
+
+On **Ubuntu 24.04 LTS**, install [GNOME Pomodoro from Ubuntu’s Universe repository](https://packages.ubuntu.com/noble/gnome-shell-pomodoro).
 
 ```sh
 sudo apt install gnome-shell-pomodoro
 ```
 
-Log out and back in, open **Pomodoro** and start a focus session. Daycat shows the interval behind your calendar events.
+Log out and back in, then open **Pomodoro** and start a session. If you already use GNOME Pomodoro, you can keep using it without installing Focus Timer.
 
-On **Ubuntu 26.04 LTS**, [Ubuntu’s repositories](https://packages.ubuntu.com/en/gnome-shell) no longer include `gnome-shell-pomodoro`. Daycat works without a timer. The successor, [Focus Timer](https://github.com/focustimerhq/FocusTimer), uses a different database location, so Daycat cannot read its history.
+#### Focus Timer
+
+Install [Focus Timer](https://github.com/focustimerhq/FocusTimer) from Flathub or use a native installation.
+
+```sh
+flatpak install --user flathub io.github.focustimerhq.FocusTimer
+```
+
+Open **Focus Timer** and start a session. Daycat detects both Flatpak and native installations.
 
 ### Microsoft 365 and Outlook.com calendars (optional)
 
