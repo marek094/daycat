@@ -101,3 +101,7 @@
 .daycat-context-choice { border-radius: 9px; padding: 8px 14px; }
 .daycat-context-choice:hover, .daycat-context-choice:focus { background-color: rgba(144, 148, 157, 0.2); }
 .daycat-context-dot { width: 10px; height: 10px; border-radius: 5px; }
+
+.daycat-context-picker { padding: 7px 12px; }
+.daycat-context-picker:hover, .daycat-context-picker:focus,
+.daycat-context-picker:active { background-color: #434349; }

@@ -22,6 +22,20 @@ export function currentContext(events, minute) {
     return {key: label.toLowerCase(), label};
 }
 
+// Keep tracking the calendar during an override so switching back is immediate.
+export class ContextSelection {
+    calendar = null;
+    manual = null;
+
+    get current() {
+        return this.manual ?? this.calendar;
+    }
+
+    update(events, minute) {
+        this.calendar = currentContext(events, minute);
+    }
+}
+
 // A Meta.Window outlives its overview previews. Two documents from the same
 // application must never share marks just because they share an app or title.
 export class WindowMarks {
@@ -32,6 +46,15 @@ export class WindowMarks {
 
     has(window, key) {
         return this._windows.get(window)?.has(key) ?? false;
+    }
+
+    members(key) {
+        const windows = new Set();
+        for (const [window, tags] of this._windows) {
+            if (tags.has(key))
+                windows.add(window);
+        }
+        return windows;
     }
 
     toggle(window, {key, label}) {
@@ -49,10 +72,14 @@ export class WindowMarks {
         const choices = new Map();
         if (current)
             choices.set(current.key, current.label);
-        // Keep older marks available for removal even after the event ages out.
-        for (const [key, label] of this._windows.get(window) ?? []) {
-            if (!choices.has(key))
-                choices.set(key, label);
+        // The global picker includes older marks from every workspace. Each
+        // window's checkboxes only need that window's older marks.
+        const marked = window ? [this._windows.get(window)] : this._windows.values();
+        for (const tags of marked) {
+            for (const [key, label] of tags ?? []) {
+                if (!choices.has(key))
+                    choices.set(key, label);
+            }
         }
         for (const event of recent) {
             const label = eventTagLabel(event);

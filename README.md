@@ -11,9 +11,9 @@ A daily timeline for the GNOME Shell top bar.
 - Place five-minute ticks at the top or bottom under **⚙ → Tick position**.
 - GNOME Calendar events sync live and stack when they overlap.
 - Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).
-- Press **Super** to see the current tag’s gradient behind your workspaces.
-- Hover a window and click **🐈 Context name** beside **×** to toggle the current calendar tag.
-- Use **▾** to check multiple tags from the last 30 days. Marks last until the window closes or Daycat reloads.
+- Press **Super** and use **🐈** beside Search to pick a context or **Follow calendar**. The background matches its gradient.
+- Hover a window and click **🐈** beside **×** to mark it. Use **▾** for multiple tags from the last 30 days.
+- With WindowKeep enabled, use **🐈 → Save marked windows** to save the selected context across workspaces.
 - Choose Neon, Pastel, Monochrome or Adwaita under **⚙ → Interval colors**.
 - Check off events without changing your calendar.
 - Show live and recorded sessions from **GNOME Pomodoro**, **Focus Timer**, or both behind calendar events.
@@ -44,6 +44,19 @@ cd daycat
 Follow any first-run instructions. Rerun `./restart.sh` after updating.
 
 With Dash to Panel, set **Center box → Monitor Center** and move **Date menu** to the right.
+
+### WindowKeep (optional)
+
+[WindowKeep](https://github.com/rithakith/windowkeep) saves each selection as a new layout named after the context. Collapse and resume keep marks. Closing a window or reloading Daycat clears its marks. Reopening documents depends on the app.
+
+Try both in a temporary desktop on GNOME 50 Wayland with Dash to Panel and Node.js.
+
+```sh
+git submodule update --init external/windowkeep
+./symulate.sh --windowkeep
+```
+
+Open **WindowKeep Test** from the panel. Create a tagged event like `Work: Review` to try marking windows. Closing the preview discards its layouts. Use fixed workspaces on GNOME 50.1.
 
 ### GNOME Pomodoro and Focus Timer (optional)
 

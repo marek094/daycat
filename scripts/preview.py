@@ -15,10 +15,40 @@ HOME = Path.home()
 EXTENSIONS = HOME / '.local/share/gnome-shell/extensions'
 UUID = 'daycat@local'
 DASH = 'dash-to-panel@jderose9.github.com'
+WINDOWKEEP = 'windowkeep@rithakith.github.io'
 
 
-def configure(dash):
+def install_windowkeep():
+    source = ROOT / 'external/windowkeep'
+    target = EXTENSIONS / WINDOWKEEP
+    shutil.unpack_archive(source / f'dist/{WINDOWKEEP}.shell-extension.zip', target)
+    subprocess.run(['glib-compile-schemas', '--strict', target / 'schemas'], check=True)
+
+    # A launcher lets WindowKeep reopen a disposable window after closing it.
+    apps = HOME / '.local/share/applications'
+    apps.mkdir(parents=True, exist_ok=True)
+    (apps / 'org.example.WindowKeepTest.desktop').write_text(f"""[Desktop Entry]
+Type=Application
+Name=WindowKeep Test
+Exec=/usr/bin/python3 "{source / 'tests/test-app.py'}"
+Icon=window-new-symbolic
+Terminal=false
+""")
+
+
+def configure(dash, windowkeep=False):
     shutil.copytree(dash, EXTENSIONS / DASH)
+    enabled = [DASH, UUID]
+    extra = ''
+    if windowkeep:
+        install_windowkeep()
+        enabled.append(WINDOWKEEP)
+        # GNOME 50.1 lacks the dynamic workspace API used by WindowKeep.
+        extra = """favorite-apps=['org.example.WindowKeepTest.desktop']
+
+[org/gnome/mutter]
+dynamic-workspaces=false
+"""
     major = subprocess.check_output(['gnome-shell', '--version'], text=True).split()[-1].split('.')[0]
     (EXTENSIONS.parent / f'update-check-{major}').touch()
     version = json.loads((dash / 'metadata.json').read_text())['version']
@@ -33,9 +63,9 @@ def configure(dash):
     config = HOME / '.config/glib-2.0/settings'
     config.mkdir(parents=True, exist_ok=True)
     (config / 'keyfile').write_text(f"""[org/gnome/shell]
-enabled-extensions=['{DASH}', '{UUID}']
+enabled-extensions={enabled}
 welcome-dialog-last-shown-version=99
-
+{extra}
 [org/gnome/desktop/background]
 picture-options='none'
 primary-color='#87caff'
@@ -104,7 +134,7 @@ def main():
         raise SystemExit('Use ./symulate.sh to create a private test session.')
     dash = Path(sys.argv[1])
     devkit = Path(sys.argv[2]) if sys.argv[2] else None
-    configure(dash)
+    configure(dash, '--windowkeep' in sys.argv[3:])
     while preview(devkit):
         time.sleep(0.25)
 

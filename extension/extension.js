@@ -12,6 +12,7 @@ import {PanelFit} from './fit.js';
 import {WindowContexts} from './overview.js';
 import {Ruler} from './ruler.js';
 import {TimeRange, dayKey} from './timeline.js';
+import {discoverWindowKeep} from './windowkeep.js';
 
 export default class Daycat extends Extension {
     enable() {
@@ -58,6 +59,8 @@ export default class Daycat extends Extension {
         settings.connectObject('changed::start-hour', configure, 'changed::end-hour', configure,
             'changed::palette', configure, this._button);
         configure();
+        discoverWindowKeep(Main.extensionManager).catch(error =>
+            console.error('Daycat could not load WindowKeep', error));
         // Wait for the panel menu manager to grab the keyboard before focusing.
         menu.connect('open-state-changed', (_menu, open) => {
             if (open)

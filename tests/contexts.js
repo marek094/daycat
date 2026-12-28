@@ -1,4 +1,7 @@
-import {currentContext, WindowMarks} from '../extension/contexts.js';
+import Gio from 'gi://Gio';
+
+import {ContextSelection, currentContext, WindowMarks} from '../extension/contexts.js';
+import {saveMarkedWindows, windowKeepAvailable} from '../extension/windowkeep.js';
 
 function equal(actual, expected) {
     if (JSON.stringify(actual) !== JSON.stringify(expected))
@@ -22,17 +25,29 @@ equal(currentContext(events, 565), sport);
 equal(currentContext(events, 570), work);
 equal(currentContext(events, 590), null);
 
-function document() {
+const selection = new ContextSelection();
+selection.update(events, 546);
+equal(selection.current, null);
+selection.manual = sport;
+selection.update(events, 560);
+equal(selection.current, sport);
+selection.manual = null;
+equal(selection.current, study);
+selection.update(events, 590);
+equal(selection.current, null);
+
+function document(sequence) {
     return {
         title: 'Paper.pdf',
+        get_stable_sequence: () => sequence,
         connectObject(signal, onClose) {
             equal(signal, 'unmanaged');
             this.close = onClose;
         },
     };
 }
-const first = document();
-const second = document();
+const first = document(1);
+const second = document(2);
 const marks = new WindowMarks();
 marks.toggle(first, work);
 marks.toggle(first, study);
@@ -43,10 +58,51 @@ const recent = [{text: 'Sport: Yoga'}, {category: 'sport'}, {text: 'WORK: Paper'
     {text: 'https://example.com'}, {text: 'Meet at 10:30'}];
 equal(marks.choices(first, work, recent), [work, study, sport]);
 equal(marks.choices(second, null, recent), [sport, {key: 'work', label: 'WORK'}]);
+marks.toggle(second, work);
+equal(marks.choices(null, sport, recent), [sport, work, study]);
+equal([...marks.members(work.key)].map(w => w.get_stable_sequence()), [1, 2]);
 marks.toggle(first, work);
 equal(marks.has(first, work.key), false);
 equal(marks.has(first, study.key), true);
 equal(marks.choices(first, null, []), [study]);
+
+const saved = [];
+const cancel = new Gio.Cancellable();
+const keep = {
+    dir: Gio.File.new_for_uri(import.meta.url).get_parent().get_child('windowkeep'),
+    stateObj: {
+        _store: {cancellable: new Gio.Cancellable()},
+        _commitSave: draft => saved.push(draft),
+    },
+};
+equal(windowKeepAvailable(null), false);
+equal(windowKeepAvailable({stateObj: {}}), false);
+equal(windowKeepAvailable(keep), true);
+await saveMarkedWindows(keep, marks, work, cancel);
+equal(saved, [{name: 'Work', windows: [{stableSequence: 2}]}]);
+
+async function mustReject(tag, message) {
+    try {
+        await saveMarkedWindows(keep, marks, tag, cancel);
+    } catch (error) {
+        if (error.message.includes(message))
+            return;
+        throw error;
+    }
+    throw new Error('Unexpected WindowKeep save');
+}
+await mustReject(null, 'Mark a window');
+await mustReject(sport, 'Mark a window');
+second.extraWindow = first;
+await mustReject(work, 'differ');
+delete second.extraWindow;
+const pending = mustReject(work, 'differ');
+marks.toggle(second, work);
+await pending;
+cancel.cancel();
+await mustReject(study, 'cancelled');
+equal(saved.length, 1);
 first.close();
 equal(marks.choices(first, null, []), []);
+equal(marks.members(study.key).size, 0);
 print('Window context tests passed');

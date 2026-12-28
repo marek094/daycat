@@ -1,20 +1,15 @@
 import Clutter from 'gi://Clutter';
 import Graphene from 'gi://Graphene';
-import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
-import {CheckBox} from 'resource:///org/gnome/shell/ui/checkBox.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {WindowPreview} from 'resource:///org/gnome/shell/ui/windowPreview.js';
 
 import {paintGradient, tagGradient} from './colors.js';
-import {currentContext, WindowMarks} from './contexts.js';
-import {column} from './widgets.js';
+import {color, contextMenu, ContextPicker} from './contextMenu.js';
+import {ContextSelection, WindowMarks} from './contexts.js';
 
 const {CENTER} = Clutter.ActorAlign;
-const color = (key, palette) => '#' + tagGradient(key, palette)[0].toString(16).padStart(6, '0');
 
 function overviewTint({x, y, width, height}, gradient) {
     // The ruler gradient only varies horizontally. Stretch one row across the
@@ -68,73 +63,11 @@ function positionBadge(badge, preview, title) {
     fit();
 }
 
-function contextMenu(button, window, current, marks, agenda, refresh) {
-    const menu = new PopupMenu.PopupMenu(button, 0.5, St.Side.TOP);
-    Main.uiGroup.add_child(menu.actor);
-    menu.actor.hide();
-    new PopupMenu.PopupMenuManager(button).addMenu(menu);
-    const header = new St.Label({text: 'Window contexts', style_class: 'daycat-context-heading'});
-    const status = new St.Label({style_class: 'daycat-context-status'});
-    const rows = column();
-    const scroll = new St.ScrollView({
-        style_class: 'daycat-context-list', child: rows,
-        hscrollbar_policy: St.PolicyType.NEVER, overlay_scrollbars: true,
-    });
-    menu.box.add_child(header);
-    menu.box.add_child(status);
-    menu.box.add_child(scroll);
-
-    const addRow = tag => {
-        const check = new CheckBox(tag.label);
-        check.add_style_class_name('daycat-context-choice');
-        check.checked = marks.has(window, tag.key);
-        const label = check.getLabelActor();
-        label.x_expand = true;
-        label.clutter_text.line_wrap = false;
-        label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-        if (tag.key === current?.key)
-            check.child.add_child(new St.Label({text: 'Now', y_align: CENTER, opacity: 175}));
-        check.child.add_child(new St.Widget({
-            style_class: 'daycat-context-dot', y_align: CENTER,
-            style: `background-color: ${color(tag.key, agenda.palette)};`,
-        }));
-        check.connect('clicked', () => {
-            marks.toggle(window, tag);
-            refresh();
-        });
-        check.connect('key-focus-in', () => ensureActorVisibleInScrollView(scroll, check));
-        rows.add_child(check);
-    };
-
-    let request = 0;
-    menu.connect('open-state-changed', (_menu, open) => {
-        const id = ++request;
-        refresh();
-        if (!open)
-            return;
-        rows.destroy_all_children();
-        status.text = 'Loading calendar tags…';
-        agenda.recentContexts(({contexts = [], partial, error}) => {
-            if (!menu.isOpen || id !== request)
-                return;
-            const tags = marks.choices(window, current, contexts);
-            status.text = error || partial ? 'Some calendars are unavailable' :
-                tags.length ? 'Last 30 days' : 'No tags in the last 30 days';
-            tags.forEach(addRow);
-            scroll.vadjustment.value = 0;
-        });
-    });
-    // Let go of the pointer while Shell can still deliver enter events to the
-    // preview. Waiting for the source to unmap can hit a half-destroyed preview.
-    window.connectObject('unmanaging', () => menu.close(), menu.actor);
-    Main.overview.connectObject('hiding', () => menu.close(), menu.actor);
-    return menu;
-}
-
 export class WindowContexts {
     constructor(owner, agenda) {
         this._owner = owner;
         this._agenda = agenda;
+        this._selection = new ContextSelection();
         this._marks = new WindowMarks(owner);
         this._badges = new Map();
         this._tints = [];
@@ -151,7 +84,13 @@ export class WindowContexts {
     }
 
     update(events, minute) {
-        const context = currentContext(events, minute);
+        this._selection.update(events, minute);
+        this._applyContext();
+    }
+
+    _applyContext() {
+        this._picker?.update();
+        const context = this._selection.current;
         if (context?.label === this._context?.label && this._palette === this._agenda.palette)
             return;
         this._context = context;
@@ -175,6 +114,11 @@ export class WindowContexts {
     _sync() {
         if (!Main.overview.visible)
             return;
+
+        this._picker ??= new ContextPicker(this._owner, this._selection, this._marks, this._agenda, tag => {
+            this._selection.manual = tag;
+            this._applyContext();
+        });
 
         if (this._context && !this._tints.length) {
             const gradient = tagGradient(this._context.key, this._palette);
