@@ -8,6 +8,10 @@ import {WindowPreview} from 'resource:///org/gnome/shell/ui/windowPreview.js';
 import {paintGradient, tagGradient} from './colors.js';
 import {color, contextMenu, ContextPicker} from './contextMenu.js';
 import {ContextSelection, WindowMarks} from './contexts.js';
+import {ContextStore} from './contextStore.js';
+import {WindowSwitcher} from './switcher.js';
+import {discoverWindowKeep} from './windowkeep.js';
+import {WindowLayouts} from './windowLayouts.js';
 
 const {CENTER} = Clutter.ActorAlign;
 
@@ -63,15 +67,44 @@ function positionBadge(badge, preview, title) {
     fit();
 }
 
+export async function loadContexts() {
+    const report = message => Main.notifyError('Daycat window state', message);
+    const store = new ContextStore(report);
+    try {
+        return {store, snapshot: await store.load()};
+    } catch {
+        report('Could not read the session folder. Saved files were left untouched.');
+        return {store: null};
+    }
+}
+
 export class WindowContexts {
-    constructor(owner, agenda) {
-        this._owner = owner;
+    constructor(agenda, paused, dir, store) {
+        // Give context-only signal connections their own lifetime. Turning
+        // contexts off must leave the panel button and its calendar intact.
+        const owner = this._owner = new Clutter.Actor();
         this._agenda = agenda;
+        this._store = store;
+        this._deferred = paused?.deferred ?? [];
         this._selection = new ContextSelection();
-        this._marks = new WindowMarks(owner);
+        this._selection.manual = paused?.manual ?? null;
+        this._switcher = new WindowSwitcher(new WindowLayouts(dir), (window, tags) => {
+            if (!this._marks.bind(window, tags))
+                return false;
+            // A preview can already exist when the application finishes mapping.
+            for (const [preview, badge] of this._badges) {
+                if (preview.metaWindow === window)
+                    badge._daycatRefresh();
+            }
+            this._picker?.update();
+            return true;
+        }, error => Main.notifyError('Daycat window switching', error.message), () => this._save());
+        this._marks = new WindowMarks(owner, this._switcher);
         this._badges = new Map();
         this._tints = [];
         this._containers = new WeakSet();
+        if (paused)
+            this._switcher.resume(paused.windows, global.get_window_actors().map(actor => actor.meta_window));
         const sync = () => this._sync();
         Main.overview.connectObject('showing', sync, 'shown', sync, owner);
         global.workspace_manager.connectObject('active-workspace-changed', sync, owner);
@@ -80,15 +113,51 @@ export class WindowContexts {
             this._sync();
         }, owner);
         Main.uiGroup.connectObject('destroy', () => this._clear(), owner);
-        owner.connect('destroy', () => this._clear());
+        discoverWindowKeep(Main.extensionManager, () => !!this._owner).catch(error =>
+            console.error('Daycat could not load WindowKeep', error));
+    }
+
+    snapshot() {
+        return {manual: this._selection.manual, windows: this._switcher.snapshot(), deferred: this._deferred};
+    }
+
+    _save() {
+        this._store?.schedule(() => this.snapshot());
+    }
+
+    async _recover(name) {
+        const saved = await this._store.previous(name);
+        if (!this._owner)
+            return;
+        if (!saved)
+            throw new Error('No readable checkpoint. The original files were kept.');
+        if (this._switcher.empty && !this._selection.manual)
+            this._selection.manual = saved.manual;
+        const count = this._switcher.recover(saved.windows, this._selection.target);
+        this._applyContext();
+        const skipped = saved.deferred.length ? ' Unsupported records remain in the original session.' : '';
+        Main.notify('Daycat window recovery',
+            `Added ${count} windows. Inactive contexts reopen when selected.${skipped}`);
+    }
+
+    destroy() {
+        this._store?.flush();
+        this._owner.destroy();
+        this._owner = null;
+        this._clear();
+        this._switcher.destroy();
     }
 
     update(events, minute) {
-        this._selection.update(events, minute);
+        // Loading the calendar after a reload is not a gap between events.
+        if (!events && !this._selection.manual)
+            return;
+        this._selection.update(events ?? [], minute);
         this._applyContext();
     }
 
     _applyContext() {
+        this._switcher.switchTo(this._selection.target);
         this._picker?.update();
         const context = this._selection.current;
         if (context?.label === this._context?.label && this._palette === this._agenda.palette)
@@ -117,8 +186,9 @@ export class WindowContexts {
 
         this._picker ??= new ContextPicker(this._owner, this._selection, this._marks, this._agenda, tag => {
             this._selection.manual = tag;
+            this._save();
             this._applyContext();
-        });
+        }, this._store, name => this._recover(name));
 
         if (this._context && !this._tints.length) {
             const gradient = tagGradient(this._context.key, this._palette);
@@ -204,6 +274,7 @@ export class WindowContexts {
         preview.label_actor.connectObject('notify::visible', visibility, badge);
         main.connect('notify::hover', visibility);
         more.connect('notify::hover', visibility);
+        badge._daycatRefresh = refresh;
         this._badges.set(preview, badge);
         preview.add_child(badge);
         refresh();

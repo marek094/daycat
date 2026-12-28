@@ -22,12 +22,19 @@ export function currentContext(events, minute) {
     return {key: label.toLowerCase(), label};
 }
 
-// Keep tracking the calendar during an override so switching back is immediate.
+// Both a gap and an explicit "No context" have a plain overview. Only the
+// latter is a request to put away all marked windows.
+export const NO_CONTEXT = Object.freeze({key: '', label: 'No context'});
+
 export class ContextSelection {
     calendar = null;
     manual = null;
 
     get current() {
+        return this.manual === NO_CONTEXT ? null : this.manual ?? this.calendar;
+    }
+
+    get target() {
         return this.manual ?? this.calendar;
     }
 
@@ -39,8 +46,9 @@ export class ContextSelection {
 // A Meta.Window outlives its overview previews. Two documents from the same
 // application must never share marks just because they share an app or title.
 export class WindowMarks {
-    constructor(owner) {
+    constructor(owner, switcher = null) {
         this._owner = owner;
+        this._switcher = switcher;
         this._windows = new Map();
     }
 
@@ -57,15 +65,26 @@ export class WindowMarks {
         return windows;
     }
 
+    bind(window, tags) {
+        if (this._windows.has(window))
+            return false;
+        this._windows.set(window, tags);
+        window.connectObject('unmanaged', () => {
+            this._windows.delete(window);
+            this._switcher?.closed(window);
+        }, this._owner);
+        return true;
+    }
+
     toggle(window, {key, label}) {
         let tags = this._windows.get(window);
         if (!tags) {
             tags = new Map();
-            this._windows.set(window, tags);
-            window.connectObject('unmanaged', () => this._windows.delete(window), this._owner);
+            this.bind(window, tags);
         }
         if (!tags.delete(key))
             tags.set(key, label);
+        this._switcher?.changed(window, tags);
     }
 
     choices(window, current, recent) {
@@ -74,7 +93,8 @@ export class WindowMarks {
             choices.set(current.key, current.label);
         // The global picker includes older marks from every workspace. Each
         // window's checkboxes only need that window's older marks.
-        const marked = window ? [this._windows.get(window)] : this._windows.values();
+        const marked = window ? [this._windows.get(window)] :
+            [...this._windows.values(), ...(this._switcher?.missingTags() ?? [])];
         for (const tags of marked) {
             for (const [key, label] of tags ?? []) {
                 if (!choices.has(key))

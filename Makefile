@@ -24,9 +24,20 @@ test: pack
 	G_DEBUG=fatal-warnings GSETTINGS_BACKEND=memory DAYCAT_DIR=build/test gjs -m tests/tasks.js
 	gjs -m tests/timeline.js
 	gjs -m tests/contexts.js
+	gjs -m tests/contextState.js
+	gjs -m tests/switcher.js
+	gjs -m tests/windowState.js
+	gjs -m tests/windowGeometry.js
+	PYTHONPATH=extension /usr/bin/python3 -B tests/browser_tabs.py
+	PYTHONPATH=extension /usr/bin/python3 -B tests/brave_prompts.py
 	PYTHONPATH=extension /usr/bin/python3 -B tests/focus.py
 	python3 tests/layout.py
 	unzip -tq $(BUNDLE)
+	unzip -p $(BUNDLE) specializations/browser.py | cmp - extension/specializations/browser.py
+	unzip -p $(BUNDLE) specializations/browser_data.py | cmp - extension/specializations/browser_data.py
+	unzip -p $(BUNDLE) specializations/chromium/tabs.py | cmp - extension/specializations/chromium/tabs.py
+	unzip -p $(BUNDLE) specializations/firefox/tabs.py | cmp - extension/specializations/firefox/tabs.py
+	unzip -p $(BUNDLE) specializations/brave/close.py | cmp - extension/specializations/brave/close.py
 	unzip -p $(BUNDLE) prefs.js | grep -Fq "app/$$(unzip -p $(BUNDLE) revision)/prefs.js"
 	unzip -p $(BUNDLE) 'app/*/prefs.js' | cmp - extension/prefs.js
 

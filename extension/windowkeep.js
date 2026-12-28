@@ -4,7 +4,7 @@ export const WINDOWKEEP = 'windowkeep@rithakith.github.io';
 
 // GNOME doesn't discover a local install until the next login. Only handle
 // WindowKeep if the user has already enabled it. Never change extension settings.
-export async function discoverWindowKeep(manager) {
+export async function discoverWindowKeep(manager, active) {
     if (manager.lookup(WINDOWKEEP) || !global.settings.get_strv('enabled-extensions').includes(WINDOWKEEP) ||
         global.settings.get_strv('disabled-extensions').includes(WINDOWKEEP))
         return;
@@ -12,7 +12,7 @@ export async function discoverWindowKeep(manager) {
     if (!dir.get_child('metadata.json').query_exists(null))
         return;
     const {ExtensionType} = await import('resource:///org/gnome/shell/misc/extensionUtils.js');
-    if (!manager.lookup(WINDOWKEEP))
+    if (active() && !manager.lookup(WINDOWKEEP))
         await manager.loadExtension(manager.createExtensionObject(WINDOWKEEP, dir, ExtensionType.PER_USER));
 }
 

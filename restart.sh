@@ -1,15 +1,3 @@
-
-
-
-
-
-
-
-
-
-
-
-
 #!/usr/bin/env bash
 # Build the working tree and reinstall Daycat in the user's running GNOME Shell.
 set -euo pipefail
@@ -62,6 +50,9 @@ fi
 
 gnome-extensions install --force "$bundle"
 if [[ $(cat "$installed/revision") != "$revision" || ! -f $installed/calendar.py || ! -f $installed/pomodoro.py ||
+      ! -f $installed/specializations/browser.py || ! -f $installed/specializations/browser_data.py ||
+      ! -f $installed/specializations/chromium/tabs.py || ! -f $installed/specializations/firefox/tabs.py ||
+      ! -f $installed/specializations/brave/close.py ||
       ! -f $installed/prefs.js || ! -f $installed/app/$revision/prefs.js ||
       ! -f $installed/app/$revision/extension.js ||
       ! -f $installed/schemas/gschemas.compiled ]]; then

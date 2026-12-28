@@ -69,6 +69,12 @@ const preferences = new Gio.Settings({settings_schema: schema});
 assertEqual(preferences.get_int('start-hour'), 7);
 assertEqual(preferences.get_int('end-hour'), 22);
 assertEqual(preferences.get_string('palette'), 'neon');
+assertEqual(preferences.get_boolean('enable-contexts'), true);
+assertEqual(preferences.set_boolean('enable-contexts', false), true);
+assertEqual(ruler.get_boolean('enable-contexts'), false);
+assertEqual(new Gio.Settings({settings_schema: schema}).get_boolean('enable-contexts'), false);
+preferences.reset('enable-contexts');
+assertEqual(ruler.get_boolean('enable-contexts'), true);
 assertEqual(preferences.set_int('start-hour', 0), true);
 assertEqual(preferences.set_int('end-hour', 24), true);
 assertEqual(ruler.get_int('start-hour'), 0);
@@ -89,4 +95,4 @@ assertEqual(new Gio.Settings({settings_schema: schema}).get_string('tick-positio
 preferences.reset('tick-position');
 assertEqual(changes, ['top', 'bottom']);
 assertEqual(store.read(tomorrow), edited);
-print('Ruler preference tests passed');
+print('Daycat preference tests passed');

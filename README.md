@@ -11,9 +11,9 @@ A daily timeline for the GNOME Shell top bar.
 - Place five-minute ticks at the top or bottom under **⚙ → Tick position**.
 - GNOME Calendar events sync live and stack when they overlap.
 - Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).
-- Press **Super** and use **🐈** beside Search to pick a context or **Follow calendar**. The background matches its gradient.
+- Press **Super** and use **🐈** beside Search to pick a context, **No context** or **Follow calendar**. The background matches the active tag.
 - Hover a window and click **🐈** beside **×** to mark it. Use **▾** for multiple tags from the last 30 days.
-- With WindowKeep enabled, use **🐈 → Save marked windows** to save the selected context across workspaces.
+- With WindowKeep, switch marked windows when a tagged event starts. [Context guide](#window-contexts-guide) · [Supported apps](#supported-apps-for-context-saving)
 - Choose Neon, Pastel, Monochrome or Adwaita under **⚙ → Interval colors**.
 - Check off events without changing your calendar.
 - Show live and recorded sessions from **GNOME Pomodoro**, **Focus Timer**, or both behind calendar events.
@@ -45,11 +45,33 @@ Follow any first-run instructions. Rerun `./restart.sh` after updating.
 
 With Dash to Panel, set **Center box → Monitor Center** and move **Date menu** to the right.
 
-### WindowKeep (optional)
+### Window contexts and WindowKeep (optional)
 
-[WindowKeep](https://github.com/rithakith/windowkeep) saves each selection as a new layout named after the context. Collapse and resume keep marks. Closing a window or reloading Daycat clears its marks. Reopening documents depends on the app.
+Daycat lets you group windows by calendar tag. Add [WindowKeep](https://github.com/rithakith/windowkeep) on GNOME 50 Wayland to close and reopen marked windows across monitors and workspaces. [Set up your first context](#window-contexts-guide).
 
-Try both in a temporary desktop on GNOME 50 Wayland with Dash to Panel and Node.js.
+Daycat requests a normal close and respects save prompts. **Save your work first.** If the contents can’t be identified, Daycat still closes the window and relaunches the app on return. Windows without a usable launcher stay open.
+
+#### Supported apps for context saving
+
+| App | What Daycat restores on a context switch |
+| --- | --- |
+| Brave, Google Chrome, Mozilla Firefox (including ESR) | Web and local file tabs in their original order and profile. Private tabs, form data and browsing history are excluded. |
+| VS Code and VS Code Insiders | Local project folder. VS Code handles editor recovery. |
+| GNOME Files (Nautilus) | Local folders, each in a separately marked window. |
+| Document Viewer (Papers or Evince) | The open local PDF. |
+| Xournal++ | Saved `.xopp` notebook. |
+| Ptyxis and GNOME Terminal | Tab working directories in fresh shells. Running jobs and scrollback are lost. |
+| GNOME Console, Ghostty, kitty, Alacritty and other apps with a usable launcher | App launch and window placement only. |
+
+Want Daycat to restore more of your app’s state? See [Writing a Daycat specialization](extension/specializations/README.md).
+
+Daycat passes saved URLs as launch arguments. Recent tab changes may be missing until the browser saves its session. Firefox requires `liblz4-1`.
+
+Brave keeps your manual close warning. During a switch, Daycat confirms **Close all tabs?** only when GNOME accessibility (`gir1.2-atspi-2.0`) identifies the marked window and its new prompt.
+
+#### Preview window contexts
+
+Try Daycat and WindowKeep in a temporary desktop on GNOME 50 Wayland with Dash to Panel and Node.js.
 
 ```sh
 git submodule update --init external/windowkeep
@@ -97,3 +119,50 @@ sudo apt install evolution-ews-core
 3. Open **GNOME Calendar** and select your Microsoft calendar. Once events appear there, they’ll also appear in Daycat.
 
 **Ubuntu 24.04 LTS (GNOME 46)** does not provide `evolution-ews-core`. Microsoft 365 calendar sync in Online Accounts arrived in [GNOME 47](https://release.gnome.org/47/). Skip the command above on 24.04. Daycat can still display calendars already visible in GNOME Calendar.
+
+## Window contexts guide
+
+A context groups the windows you use for one activity. Keep a PDF and browser tabs together for **Research**, switch to **Teaching** for a class, then return to your reading without reopening each document. Leave chat unmarked so it stays open all day.
+
+### Turn contexts on
+
+1. Click the Daycat ruler, open **⚙ Daycat preferences** and turn on **Window contexts**. It’s on by default.
+2. To close and reopen windows automatically, enable **WindowKeep** in GNOME Extensions on **GNOME 50 Wayland**. On GNOME 50.1, choose fixed workspaces in **Settings → Multitasking**. You can still mark windows and pick contexts without WindowKeep.
+
+<details>
+<summary>Install WindowKeep from the Daycat checkout</summary>
+
+With Node.js installed, run these commands from the Daycat folder.
+
+```sh
+git submodule update --init external/windowkeep
+make -C external/windowkeep pack
+gnome-extensions install external/windowkeep/dist/windowkeep@rithakith.github.io.shell-extension.zip
+```
+
+If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out and back in once. Then enable it.
+
+</details>
+
+### Try two contexts
+
+1. In GNOME Calendar, create two timed events for today named `Research: Read paper` and `Teaching: Prepare class`. Leave categories blank so Daycat uses the text before the colon. If an event has categories, the first one takes priority.
+2. Open a local PDF and a browser window. Press **Super**, click **🐈** beside Search and choose **Research**. The overview takes on the tag’s color.
+3. Hover over the PDF window and click **🐈 Research** beside **×**. Repeat for the browser window. Use **▾** to share a window across contexts. The menu includes tags from the last 30 days.
+4. **Save your work.** Choose **Teaching** from **Super → 🐈**. With WindowKeep enabled, Daycat closes windows marked only for Research. Shared and unmarked windows stay open. Choose **Research** again to [restore your windows](#supported-apps-for-context-saving).
+
+### Switch, pause and recover
+
+- **Follow calendar** switches when a tagged event starts. Gaps leave windows alone. A manual choice stays active until you select **Follow calendar** again.
+- **No context** asks all eligible marked windows to close. To pause switching and hide the controls instead, turn off **⚙ → Window contexts**.
+- **Remove a mark** by clicking the window’s checked badge. Closing a window yourself also removes its active mark. Other marks survive, and a context switch keeps all marks.
+- **Save marked windows** creates a separate WindowKeep layout. Daycat saves marks and window state automatically across `./restart.sh`.
+- **After signing in again**, choose **Super → 🐈 → Recover earlier session** and select a date. [Private local snapshots](docs/window-state.md) can contain document paths and browser URLs.
+
+### Help Daycat restore more apps
+
+Missing your favorite app? Contributions from you and your coding agent are welcome.
+
+- Read the [specialization guide](extension/specializations/README.md) before adding a helper in `extension/specializations/`. See [Firefox](extension/specializations/firefox/) for an example.
+- [`extension/`](extension/) — Connect capture and reopening in `windowState.js` and `windowLayouts.js`. Register the app’s [versioned save format](docs/window-state.md#compatibility-contract) in `windowProtocols.js`.
+- [`tests/`](tests/) — Add a restore test with fictional paths and URLs. Run `make test` before opening a pull request.

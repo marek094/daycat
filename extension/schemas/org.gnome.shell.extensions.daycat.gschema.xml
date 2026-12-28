@@ -37,6 +37,10 @@
       <default>true</default>
       <summary>Show live and recorded sessions from GNOME Pomodoro</summary>
     </key>
+    <key name="enable-contexts" type="b">
+      <default>true</default>
+      <summary>Enable window contexts in the overview</summary>
+    </key>
   </schema>
   <schema id="org.gnome.shell.extensions.daycat">
     <key name="tasks" type="a(isb)">

@@ -1,0 +1,416 @@
+import GLib from 'gi://GLib';
+
+import {ContextSelection, NO_CONTEXT, WindowMarks} from '../extension/contexts.js';
+import {WindowSwitcher} from '../extension/switcher.js';
+
+function check(value, message) {
+    if (!value)
+        throw new Error(message);
+}
+
+function flush() {
+    return new Promise(resolve => GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+        resolve();
+        return GLib.SOURCE_REMOVE;
+    }));
+}
+
+const a = {key: 'work', label: 'Work'};
+const b = {key: 'study', label: 'Study'};
+const c = {key: 'sport', label: 'Sport'};
+let nextWindowId = 0;
+const selection = new ContextSelection();
+selection.update([{start: 60, end: 70, text: 'Work: write'}], 60);
+check(selection.target.key === a.key, 'Follow calendar at event start');
+selection.manual = NO_CONTEXT;
+check(!selection.current && selection.target === NO_CONTEXT, 'Explicit No context has no active tag');
+selection.update([{start: 70, end: 80, text: 'Study: read'}], 70);
+check(selection.target === NO_CONTEXT, 'No context overrides a calendar change');
+selection.manual = null;
+check(selection.target.key === b.key, 'Follow the latest event');
+selection.update([], 90);
+check(selection.target === null, 'A calendar gap is distinct from No context');
+
+function fixture() {
+    const closes = [], opens = [], errors = [];
+    const backend = {
+        async capture(window) {
+            if (window.fail)
+                throw new Error('capture failed');
+            return window.unsafe ? null : {windows: [{appId: 'same.desktop'}], workspace: window.workspace};
+        },
+        close(window) {
+            closes.push(window);
+            if (!window.decline)
+                window.closed();
+            return true;
+        },
+        async reopen(profile, bind) {
+            const window = makeWindow();
+            window.workspace = profile.workspace;
+            check(bind(window), 'Restored window must have a fresh identity');
+            opens.push(window);
+        },
+        destroy() {},
+    };
+    const switcher = new WindowSwitcher(backend, (window, tags) => marks.bind(window, tags),
+        error => errors.push(error.message));
+    const marks = new WindowMarks(null, switcher);
+    function makeWindow(...tags) {
+        const id = ++nextWindowId;
+        const window = {
+            title: 'Identical window',
+            get_stable_sequence: () => id,
+            connectObject(signal, onClose) {
+                check(signal === 'unmanaged', 'Only a confirmed close makes a window missing');
+                this.closed = onClose;
+            },
+        };
+        for (const tag of tags)
+            marks.toggle(window, tag);
+        return window;
+    }
+    switcher.switchTo(a);
+    return {backend, switcher, marks, makeWindow, closes, opens, errors};
+}
+
+{
+    const {switcher, marks, makeWindow, closes, opens, errors} = fixture();
+    const shared = makeWindow(a, b);
+    const outgoing = makeWindow(a, c);
+    const unmarked = makeWindow(a);
+    marks.toggle(unmarked, a);
+    makeWindow();
+    const unsafe = makeWindow(a);
+    unsafe.unsafe = true;
+    const incoming = makeWindow(b);
+    outgoing.workspace = 7;
+    switcher.switchTo(null);
+    await flush();
+    check(!closes.length, 'Calendar gap does nothing');
+    switcher.switchTo(b);
+    await flush();
+    check(closes.length === 1 && closes[0] === outgoing, 'Close only eligible marked windows');
+    check(marks.members(b.key).has(shared) && marks.members(b.key).has(incoming), 'Keep all incoming windows');
+    check(marks.choices(null, b, []).some(tag => tag.key === c.key), 'Keep missing tags selectable');
+    switcher.switchTo({...b});
+    switcher.switchTo(c);
+    await flush();
+    check(opens.length === 1 && opens[0].workspace === 7, 'Use the most recent snapshot');
+    check(marks.has(opens[0], a.key) && marks.has(opens[0], c.key), 'Rebind all tags');
+    switcher.switchTo(NO_CONTEXT);
+    await flush();
+    check(!marks.members(b.key).size && marks.members(a.key).has(unsafe), 'No context keeps unsafe windows');
+    switcher.switchTo(a);
+    switcher.switchTo(a);
+    await flush();
+    check(opens.length === 3 && marks.members(a.key).size === 3, 'Exactly one replacement per missing window');
+    check(!closes.includes(unmarked) && !closes.includes(unsafe) && !errors.length, 'Untouched windows');
+}
+
+{
+    const {switcher, makeWindow, closes, opens, errors} = fixture();
+    const declined = makeWindow(a);
+    declined.decline = true;
+    const failed = makeWindow(a);
+    failed.fail = true;
+    switcher.switchTo(b);
+    await flush();
+    check(errors.includes('capture failed') && !closes.includes(failed), 'Snapshot failure prevents close');
+    switcher.switchTo(c);
+    await flush();
+    switcher.switchTo(a);
+    await flush();
+    check(closes.length === 1 && !opens.length, 'A declined or pending close never produces a duplicate');
+    declined.closed();
+    await flush();
+    check(opens.length === 1, 'A delayed close after a fast return is recovered');
+}
+
+{
+    const {switcher, marks, makeWindow, closes, opens} = fixture();
+    const window = makeWindow(a);
+    switcher.switchTo(b);
+    switcher.switchTo(a);
+    await flush();
+    check(!closes.length, 'A stale capture cannot close a window after switching back');
+    switcher.switchTo(b);
+    marks.toggle(window, a);
+    await flush();
+    check(!closes.length, 'Removing the last mark cancels a queued close');
+    marks.toggle(window, a);
+    await flush();
+    window.closed();
+    await flush();
+    check(!opens.length, 'A manual close is respected until a future switch');
+    switcher.switchTo(b);
+    switcher.switchTo(a);
+    switcher.destroy();
+    await flush();
+    check(!opens.length, 'Disable cancels pending relaunches');
+}
+
+for (const cancel of ['none', 'switch back', 'remove mark', 'disable', 'already closed']) {
+    const {backend, switcher, marks, makeWindow, closes, errors} = fixture();
+    const outgoing = makeWindow(a);
+    outgoing.decline = true;
+    makeWindow(a, b);
+    makeWindow();
+    let authorize, stopped = false, confirmed = false;
+    backend.prepareClose = async window => {
+        check(window === outgoing && !closes.length, 'Only prepare the outgoing window, before close');
+        return {
+            confirm: valid => new Promise(resolve => {
+                authorize = () => {
+                    confirmed = valid();
+                    resolve();
+                };
+            }),
+            stop: () => { stopped = true; },
+        };
+    };
+    switcher.switchTo(b);
+    await flush();
+    check(closes.length === 1 && closes[0] === outgoing && authorize, 'Wait for the requested close prompt');
+    if (cancel === 'switch back')
+        switcher.switchTo(a);
+    if (cancel === 'remove mark')
+        marks.toggle(outgoing, a);
+    if (cancel === 'disable')
+        switcher.destroy();
+    if (cancel === 'already closed')
+        outgoing.closed();
+    authorize();
+    await flush();
+    check(stopped && confirmed === (cancel === 'none') && !errors.length, `Prompt authorization: ${cancel}`);
+}
+
+{
+    const {backend, switcher, makeWindow, closes, opens} = fixture();
+    makeWindow(a);
+    switcher.switchTo(b);
+    await flush();
+    let release;
+    const original = backend.reopen;
+    backend.reopen = (profile, bind) => new Promise(resolve => {
+        release = () => resolve(original(profile, bind));
+    });
+    switcher.switchTo(a);
+    await flush();
+    switcher.switchTo(b);
+    release();
+    await flush();
+    check(opens.length === 1 && closes[1] === opens[0], 'Late launches follow the latest context');
+}
+
+{
+    const {backend, switcher, makeWindow, marks, opens, errors} = fixture();
+    makeWindow(a);
+    makeWindow(a);
+    switcher.switchTo(b);
+    await flush();
+    const reopen = backend.reopen;
+    let attempts = 0;
+    let fail;
+    backend.reopen = (profile, bind) => {
+        if (++attempts === 1) {
+            return new Promise((_resolve, reject) => {
+                fail = () => reject(new Error('launch failed'));
+            });
+        }
+        return reopen(profile, bind);
+    };
+    switcher.switchTo(a);
+    await flush();
+    check(attempts === 1 && !opens.length, 'Same-app launches run one at a time');
+    fail();
+    await flush();
+    check(errors.includes('launch failed') && opens.length === 1, 'A failed launch releases the queue');
+    switcher.switchTo(null);
+    switcher.switchTo(a);
+    await flush();
+    check(attempts === 3 && marks.members(a.key).size === 2, 'Only the missing window is retried');
+}
+{
+    const {backend, switcher, makeWindow, marks, opens, closes} = fixture();
+    const skipped = [];
+    backend.skipped = window => skipped.push(window);
+    const changed = makeWindow(a, c);
+    const shared = makeWindow(a, b);
+    const unmarked = makeWindow();
+    await flush();
+    changed.unsafe = true; // The current state can no longer be restored.
+    switcher.switchTo(b);
+    await flush();
+    check(!closes.length && skipped.length === 1 && skipped[0] === changed,
+        'Only warn for outgoing windows without recoverable state');
+    check(marks.has(shared, a.key) && !marks.has(unmarked, a.key), 'Other windows remain untouched');
+    changed.closed();
+    switcher.switchTo(c);
+    await flush();
+    check(!opens.length, 'A failed refresh discards a stale snapshot');
+}
+{
+    const {backend, switcher, makeWindow, marks, opens, closes} = fixture();
+    let onTitle;
+    backend.watch = (_window, changed) => { onTitle = changed; };
+    const window = makeWindow(a);
+    window.decline = true;
+    window.workspace = 2;
+    switcher.switchTo(NO_CONTEXT);
+    await flush();
+    check(closes[0] === window, 'Request a normal close when leaving a context');
+    window.unsafe = true;
+    onTitle(); // Terminal drops the shell and clears its title during shutdown.
+    await flush();
+    window.closed();
+    switcher.switchTo(a);
+    await flush();
+    check(opens.length === 1 && opens[0].workspace === 2 && marks.has(opens[0], a.key),
+        'A shutdown notification cannot erase the verified snapshot');
+}
+{
+    const {backend, switcher, makeWindow, marks, opens} = fixture();
+    const changes = new Map();
+    backend.watch = (window, changed) => {
+        changes.set(window, changed);
+        return () => changes.delete(window);
+    };
+    backend.capture = window => ({windows: [{appId: 'files.desktop'}], content: window.path});
+    backend.reopen = (profile, bind) => {
+        const window = makeWindow();
+        window.path = profile.content;
+        bind(window);
+        opens.push(window);
+    };
+    const first = makeWindow(a, b);
+    first.path = '/first/Work';
+    changes.get(first)();
+    await flush();
+    first.path = '/second/Work';
+    changes.get(first)();
+    await flush();
+    first.closed();
+    check(!changes.size, 'Stop observing a closed window');
+    check(!switcher.snapshot().missing[0].tags.has(a.key), 'Manual close removes the active mark');
+    switcher.switchTo(c);
+    switcher.switchTo(b);
+    await flush();
+    check(opens[0].path === '/second/Work' && changes.has(opens[0]), 'Track the latest folder across a manual close');
+    marks.toggle(opens[0], b);
+    check(!changes.size, 'Removing a mark releases the content watcher');
+}
+{
+    const {backend, switcher, makeWindow, marks, opens, closes} = fixture();
+    backend.restoreProfiles = profile => [profile, {...profile}];
+    const folders = makeWindow(a, c);
+    switcher.switchTo(b);
+    await flush();
+    check(closes.length === 1 && closes[0] === folders, 'Close a tab group only once');
+    switcher.switchTo(a);
+    await flush();
+    check(opens.length === 2 && marks.members(c.key).size === 2, 'Each reopened folder keeps every tag');
+    marks.toggle(opens[0], a);
+    check(marks.has(opens[1], a.key), 'Changing one folder mark leaves the other folder alone');
+    switcher.switchTo(b);
+    await flush();
+    check(closes.includes(opens[0]) && closes.includes(opens[1]), 'No extra folder left behind');
+}
+{
+    const before = fixture();
+    const shared = before.makeWindow(a, b);
+    before.makeWindow(a);
+    before.makeWindow(b);
+    before.switcher.switchTo(b);
+    await flush();
+    const paused = before.switcher.snapshot();
+    before.switcher.destroy();
+
+    const {switcher, makeWindow, marks, closes, opens} = fixture();
+    const replacement = makeWindow();
+    switcher.resume(paused, [shared, replacement]);
+    switcher.switchTo(b);
+    await flush();
+    check(marks.has(shared, a.key) && marks.has(shared, b.key), 'Resume all marks on the same live window');
+    check(!marks.has(replacement, b.key) && !opens.length, 'Ignore windows replaced while disabled');
+    switcher.switchTo(a);
+    await flush();
+    check(!closes.length && opens.length === 1 && marks.has(opens[0], a.key),
+        'Resume closed windows only on returning to their context');
+}
+
+{
+    const before = fixture();
+    const shared = before.makeWindow(a, b);
+    before.makeWindow(a);
+    const manual = before.makeWindow(b);
+    manual.get_pid = () => 55;
+    await flush();
+    before.switcher.switchTo(b);
+    await flush();
+    manual.closed();
+    const snapshot = before.switcher.snapshot();
+    check(snapshot.missing.length === 1, 'Closing a window with only the active mark forgets it');
+    before.switcher.destroy();
+    const {switcher, marks, closes, opens, makeWindow} = fixture();
+    const replacement = makeWindow();
+    switcher.resume(snapshot, [replacement, shared]);
+    switcher.switchTo(b);
+    await flush();
+    check(marks.has(shared, a.key) && marks.has(shared, b.key), 'Restore multiple tags');
+    check(!marks.has(replacement, a.key) && !closes.length && !opens.length,
+        'Same-context reload never replays a manual close or grabs a replacement');
+    switcher.switchTo(a);
+    await flush();
+    check(opens.length === 1 && marks.has(opens[0], a.key), 'Missing marked window returns once');
+}
+
+{
+    const before = fixture();
+    const live = before.makeWindow(a, b);
+    live.get_pid = () => 55;
+    before.makeWindow(c);
+    await flush();
+    const saved = before.switcher.snapshot();
+    before.switcher.destroy();
+
+    const reload = fixture();
+    const impostor = reload.makeWindow();
+    impostor.get_pid = () => 56;
+    impostor.get_stable_sequence = live.get_stable_sequence;
+    reload.switcher.resume(saved, [impostor]);
+    check(!reload.marks.has(impostor, a.key), 'Sequence collision with a different process');
+
+    const next = fixture();
+    const existing = next.makeWindow();
+    existing.get_stable_sequence = live.get_stable_sequence;
+    existing.get_pid = live.get_pid;
+    check(next.switcher.recover(saved, a) === 2, 'Import an older session explicitly');
+    check(next.switcher.recover(saved, a) === 0, 'Re-importing does not duplicate pending records');
+    check(next.switcher.snapshot().missing.length === 2, 'In-flight opens still have recoverable state');
+    await flush();
+    check(!next.marks.has(existing, a.key) && !next.closes.length && next.opens.length === 1,
+        'An earlier session never supplies a live identity, even with matching PID and sequence');
+    check(next.marks.has(next.opens[0], b.key), 'Recover all contexts of the new window');
+    next.switcher.switchTo(c);
+    await flush();
+    check(next.opens.length === 2 && next.marks.has(next.opens[1], c.key), 'Recover inactive contexts on demand');
+    check(next.switcher.recover(saved, c) === 0, 'Logical IDs survive closing and reopening');
+}
+{
+    const {backend, switcher, makeWindow} = fixture();
+    let refresh, finish;
+    backend.watch = (_window, changed) => { refresh = changed; };
+    const live = makeWindow(a, b);
+    live.workspace = 2;
+    refresh();
+    await flush();
+    backend.capture = () => new Promise(resolve => { finish = resolve; });
+    refresh();
+    live.closed();
+    finish(null);
+    await flush();
+    check(switcher.snapshot().missing[0]?.profile.workspace === 2,
+        'Closing during a refresh retains the last complete snapshot');
+}
+print('Window switching tests passed');

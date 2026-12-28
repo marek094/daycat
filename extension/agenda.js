@@ -270,6 +270,7 @@ export class Agenda {
         this._date = date;
         if (this.day !== day) {
             this.day = day;
+            this.eventsLoaded = false;
             this.events = [];
             this.pomodoros = [];
             this._target = null;
@@ -308,6 +309,7 @@ export class Agenda {
         this._partial = data.partial;
         const done = this._store.completed(this.day);
         this.events = colorEvents(data.events, this.palette);
+        this.eventsLoaded = true;
         for (const event of this.events)
             event.done = done.has(event.id);
         this._render();

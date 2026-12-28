@@ -9,10 +9,8 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import {Agenda} from './agenda.js';
 import {PALETTES} from './colors.js';
 import {PanelFit} from './fit.js';
-import {WindowContexts} from './overview.js';
 import {Ruler} from './ruler.js';
 import {TimeRange, dayKey} from './timeline.js';
-import {discoverWindowKeep} from './windowkeep.js';
 
 export default class Daycat extends Extension {
     enable() {
@@ -33,7 +31,6 @@ export default class Daycat extends Extension {
 
         const {menu} = this._button;
         this._agenda = new Agenda(menu, this.dir, () => this._refresh(), this.uuid);
-        this._contexts = new WindowContexts(this._button, this._agenda);
         // Capture a new quarter before the menu manager handles outside clicks.
         menu.actor.connect('captured-event', (_actor, event) => {
             if (event.type() === Clutter.EventType.BUTTON_PRESS ||
@@ -56,11 +53,12 @@ export default class Daycat extends Extension {
             this._agenda.configure(this._range, PALETTES[settings.get_string('palette')]);
             this._tick();
         };
+        const syncContexts = () => this._syncContexts(settings).catch(error =>
+            console.error('Daycat could not configure window contexts', error));
         settings.connectObject('changed::start-hour', configure, 'changed::end-hour', configure,
-            'changed::palette', configure, this._button);
+            'changed::palette', configure, 'changed::enable-contexts', syncContexts, this._button);
         configure();
-        discoverWindowKeep(Main.extensionManager).catch(error =>
-            console.error('Daycat could not load WindowKeep', error));
+        syncContexts();
         // Wait for the panel menu manager to grab the keyboard before focusing.
         menu.connect('open-state-changed', (_menu, open) => {
             if (open)
@@ -94,15 +92,44 @@ export default class Daycat extends Extension {
         if (day !== this._day || zone !== this._zone) {
             this._day = day;
             this._zone = zone;
+            this._today = null;
             this._agenda.newDay(date);
         } else if (changed) {
             this._updateContext();
         }
     }
 
+    async _syncContexts(settings) {
+        if (!settings.get_boolean('enable-contexts')) {
+            if (this._contexts) {
+                this._pausedContexts = this._contexts.snapshot();
+                this._contexts.destroy();
+                this._contexts = null;
+                this._today = null;
+            }
+            return;
+        }
+
+        // The ruler can run independently of overview and WindowKeep APIs.
+        const button = this._button;
+        const {WindowContexts, loadContexts} = await import('./overview.js');
+        const {store, snapshot} = await loadContexts();
+        if (button !== this._button || !settings.get_boolean('enable-contexts') || this._contexts)
+            return;
+        this._contexts = new WindowContexts(this._agenda, this._pausedContexts ?? snapshot, this.dir, store);
+        this._pausedContexts = null;
+        this._updateContext();
+    }
+
     _updateContext() {
-        const {events, day} = this._agenda;
-        this._contexts.update(day === this._day ? events : [], this._minute);
+        if (!this._contexts)
+            return;
+        // Browsing another date or loading an agenda is not a context change.
+        // Keep ticking today's last snapshot while another day is on screen.
+        const {events, day, eventsLoaded} = this._agenda;
+        if (eventsLoaded && day === this._day)
+            this._today = events;
+        this._contexts.update(this._today, this._minute);
     }
 
     _refresh() {
@@ -115,10 +142,12 @@ export default class Daycat extends Extension {
     }
 
     disable() {
+        this._contexts?.destroy();
+        this._contexts = this._pausedContexts = null;
         this._button.destroy();
         this._agenda.destroy();
         this._button = this._ruler = this._fit = this._clock = this._agenda = null;
-        this._contexts = this._minute = null;
+        this._minute = this._today = null;
         this._range = this._day = this._zone = null;
     }
 }

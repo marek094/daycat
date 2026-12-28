@@ -109,7 +109,7 @@ function palettePicker(settings) {
 
 export default class DaycatPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
-        window.set_default_size(520, 568);
+        window.set_default_size(520, 670);
         const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
         const page = new Adw.PreferencesPage({title: 'Ruler'});
         const group = new Adw.PreferencesGroup();
@@ -145,6 +145,15 @@ export default class DaycatPreferences extends ExtensionPreferences {
             timers.add(toggle);
         }
         page.add(timers);
+
+        const overview = new Adw.PreferencesGroup();
+        const contexts = new Adw.SwitchRow({
+            title: 'Window contexts',
+            subtitle: 'Switch marked windows by calendar tag. Daycat saves file paths and regular browser tab URLs locally.',
+        });
+        settings.bind('enable-contexts', contexts, 'active', Gio.SettingsBindFlags.DEFAULT);
+        overview.add(contexts);
+        page.add(overview);
         window.add(page);
     }
 }

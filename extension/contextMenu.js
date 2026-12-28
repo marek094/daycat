@@ -9,6 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {tagGradient} from './colors.js';
+import {NO_CONTEXT} from './contexts.js';
 import {column} from './widgets.js';
 import {WINDOWKEEP, saveMarkedWindows, windowKeepAvailable} from './windowkeep.js';
 
@@ -98,8 +99,39 @@ export function contextMenu(button, window, current, marks, agenda, refresh) {
     return menu;
 }
 
+// List dates only. Read the actual saved windows after an explicit choice.
+function recoveryMenu(menu, store, recover, cancel) {
+    const item = new PopupMenu.PopupSubMenuMenuItem('Recover earlier session', false);
+    menu.addMenuItem(item);
+    item.visible = false;
+    store.history().then(sessions => {
+        if (cancel.is_cancelled() || !sessions.length)
+            return;
+        item.visible = true;
+        for (const {name, date} of sessions) {
+            const label = date.to_local().format('Restore · %x %X');
+            item.menu.addAction(label, async () => {
+                menu.close();
+                if (!windowKeepAvailable(Main.extensionManager.lookup(WINDOWKEEP))) {
+                    Main.notify('Daycat window recovery', 'Enable WindowKeep to reopen saved windows.');
+                    return;
+                }
+                try {
+                    await recover(name);
+                } catch (error) {
+                    if (!cancel.is_cancelled())
+                        Main.notifyError('Daycat could not recover windows', error.message);
+                }
+            });
+        }
+    }).catch(() => {
+        if (!cancel.is_cancelled())
+            Main.notifyError('Daycat window recovery', 'Could not list earlier sessions.');
+    });
+}
+
 export class ContextPicker {
-    constructor(owner, selection, marks, agenda, select) {
+    constructor(owner, selection, marks, agenda, select, store, recover) {
         this._selection = selection;
         this._marks = marks;
         this._cancel = new Gio.Cancellable();
@@ -122,6 +154,7 @@ export class ContextPicker {
             select(tag);
         };
         const follow = menu.addAction('Follow calendar', () => choose(null), 'x-office-calendar-symbolic');
+        const none = menu.addAction(NO_CONTEXT.label, () => choose(NO_CONTEXT), 'view-reveal-symbolic');
         const choices = recent => marks.choices(null, selection.current, [...agenda.events, ...recent]);
         tagList(menu, agenda, choices, tag => {
             const row = new PopupMenu.PopupMenuItem(tag.label);
@@ -137,9 +170,12 @@ export class ContextPicker {
         });
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._save = menu.addAction('Save marked windows', () => this._saveLayout(), 'document-save-symbolic');
+        if (store)
+            recoveryMenu(menu, store, recover, this._cancel);
         menu.connect('open-state-changed', (_menu, open) => {
             if (open) {
                 follow.setOrnament(selection.manual ? PopupMenu.Ornament.NONE : PopupMenu.Ornament.CHECK);
+                none.setOrnament(selection.manual === NO_CONTEXT ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
                 this._updateSave();
             }
         });
@@ -174,7 +210,7 @@ export class ContextPicker {
 
     update() {
         const {current, manual} = this._selection;
-        this._title.text = current?.label ?? 'Contexts';
+        this._title.text = this._selection.target?.label ?? 'Contexts';
         this._calendar.visible = !manual && !!current;
         this._button.accessible_name = `Daycat context, ${current?.label ?? 'none'}, ${manual ? 'manual' : 'follow calendar'}`;
         if (this._menu.isOpen)
