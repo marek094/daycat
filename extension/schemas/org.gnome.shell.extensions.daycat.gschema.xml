@@ -29,6 +29,14 @@
       <default>'bottom'</default>
       <summary>Edge of the ruler for minute ticks</summary>
     </key>
+    <key name="show-focus-timer" type="b">
+      <default>true</default>
+      <summary>Show live and recorded sessions from Focus Timer</summary>
+    </key>
+    <key name="show-gnome-pomodoro" type="b">
+      <default>true</default>
+      <summary>Show live and recorded sessions from GNOME Pomodoro</summary>
+    </key>
   </schema>
   <schema id="org.gnome.shell.extensions.daycat">
     <key name="tasks" type="a(isb)">

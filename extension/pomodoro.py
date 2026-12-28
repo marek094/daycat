@@ -1,4 +1,4 @@
-"""Read GNOME Pomodoro focus times without launching or controlling the timer."""
+"""Read Focus Timer and GNOME Pomodoro focus times without launching or controlling the timer."""
 
 from contextlib import closing
 from datetime import datetime, time, timedelta
@@ -7,31 +7,69 @@ import sqlite3
 
 from gi.repository import Gio, GLib
 
-SERVICE = 'org.gnome.Pomodoro'
+GNOME = 'org.gnome.Pomodoro'
+FOCUS = 'io.github.focustimerhq.FocusTimer'
+MINUTE = 60 * GLib.USEC_PER_SEC
+SWITCHES = {FOCUS: 'show-focus-timer', GNOME: 'show-gnome-pomodoro'}
+
+
+def focus_history(db, day):
+    # Focus Timer groups early morning work with the previous date, using
+    # offsets beyond 24 hours. Convert both buckets to local calendar minutes.
+    previous = (day - timedelta(days=1)).isoformat()
+    rows = db.execute('''
+        SELECT date, "offset", duration FROM stats
+        WHERE category = 'pomodoro' AND duration > 0 AND date IN (?, ?)
+        ORDER BY date, "offset"
+    ''', (previous, day.isoformat()))
+    sessions = []
+    for stamp, offset, duration in rows:
+        if not isinstance(offset, int) or not isinstance(duration, int):
+            continue
+        start = offset - (1440 * MINUTE if stamp == previous else 0)
+        end = min(1440 * MINUTE, start + duration)
+        if end > max(0, start):
+            sessions.append(dict(start=max(0, start) / MINUTE, end=end / MINUTE))
+    return sessions
+
+
+def focus_range(prop):
+    start = prop('StartedTime', -1)
+    duration = prop('Duration', 0)
+    if start < 0 or duration <= 0 or prop('FinishedTime', -1) >= 0:
+        return None
+    if prop('PausedTime', -1) == start:
+        return None
+    end = start + duration + prop('Offset', 0)
+    return start / GLib.USEC_PER_SEC, end / GLib.USEC_PER_SEC
 
 
 def history(path, day):
-    """GNOME Pomodoro stores the original local start and elapsed seconds."""
+    """Read either timer schema without creating a database."""
     if not path.is_file():
         return []
     sessions = []
     try:
         # Use the normal read-only SQLite connection so committed WAL entries
-        # are visible even while GNOME Pomodoro is still open.
+        # are visible even while the timer is still open.
         with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=0.1)) as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stats'").fetchone():
+                return focus_history(db, day)
+            # Include sessions that started before midnight and continued today.
             rows = db.execute('''
                 SELECT "datetime-local-string", elapsed FROM entries
                 WHERE "state-name" = 'pomodoro' AND elapsed > 0
                   AND "datetime-local-string" >= ? AND "datetime-local-string" < ?
                 ORDER BY "datetime-local-string"
-            ''', (day.isoformat(), (day + timedelta(days=1)).isoformat()))
+            ''', ((day - timedelta(days=1)).isoformat(), (day + timedelta(days=1)).isoformat()))
             for stamp, elapsed in rows:
                 try:
                     local = datetime.fromisoformat(stamp)
-                    start = local.hour * 60 + local.minute + local.second / 60
-                    end = min(1440, start + int(elapsed) / 60)
-                    if end > start:
-                        sessions.append(dict(start=start, end=end))
+                    start = ((local.date() - day).days * 86400 +
+                             local.hour * 3600 + local.minute * 60 + local.second)
+                    end = min(86400, start + int(elapsed))
+                    if end > max(0, start):
+                        sessions.append(dict(start=max(0, start) / 60, end=end / 60))
                 except (TypeError, ValueError, OverflowError):
                     continue
     except sqlite3.Error:
@@ -74,51 +112,112 @@ def timer_range(now, elapsed, duration, paused, previous, settings):
     return start, now + duration - elapsed
 
 
+def merge_intervals(sessions):
+    """Cover each minute once, with live color only where a timer is active."""
+    edges = []
+    for row in sessions:
+        live = int(row.get('active', False))
+        edges.append((row['start'], 1, live))
+        edges.append((row['end'], -1, -live))
+
+    result = []
+    count = active = 0
+    left = 0
+    for right, change, live_change in sorted(edges):
+        if count and left < right:
+            if (result and result[-1]['end'] == left and
+                    result[-1].get('active', False) == bool(active)):
+                result[-1]['end'] = right
+            else:
+                row = dict(start=left, end=right)
+                if active:
+                    row['active'] = True
+                result.append(row)
+        count += change
+        active += live_change
+        left = right
+    return result
+
+
 class Pomodoro:
     def __init__(self, notify):
         self.notify = notify
         self.day = None
-        self.database = Path(GLib.get_user_data_dir()) / 'gnome-pomodoro/database.sqlite'
-        self.monitor = None
+        data = Path(GLib.get_user_data_dir())
+        self.paths = {
+            FOCUS: [Path.home() / '.var/app' / FOCUS / 'data/focus-timer/database.sqlite',
+                    data / 'focus-timer/database.sqlite'],
+            GNOME: [data / 'gnome-pomodoro/database.sqlite'],
+        }
+        self.monitors = {}
+        self.proxies = {}
         self.pending = 0
-        self.active = None
+        self.active = {}
         self.recorded = []
-        schema = Gio.SettingsSchemaSource.get_default().lookup('org.gnome.pomodoro.state', True)
+        schemas = Gio.SettingsSchemaSource.get_default()
+        schema = schemas.lookup('org.gnome.pomodoro.state', True)
         keys = ('timer-state', 'timer-date', 'timer-state-date', 'timer-elapsed', 'timer-paused')
-        self.settings = None
+        self.gnome_settings = None
         if schema and all(schema.has_key(key) for key in keys):
-            self.settings = Gio.Settings.new_full(schema, None, None)
-        Gio.DBusProxy.new_for_bus(
-            Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_AUTO_START,
-            None, SERVICE, '/org/gnome/Pomodoro', SERVICE, None, self.ready)
+            self.gnome_settings = Gio.Settings.new_full(schema, None, None)
+
+        # The launcher exposes Daycat's local schema to the helper process.
+        schema = schemas.lookup('org.gnome.shell.extensions.daycat.preferences', True)
+        self.preferences = Gio.Settings.new_full(schema, None, None) if schema else None
+        if self.preferences:
+            for key in SWITCHES.values():
+                self.preferences.connect('changed::' + key, self.configure)
+        self.configure()
+        for service in SWITCHES:
+            interface = FOCUS + '.Timer' if service == FOCUS else GNOME
+            Gio.DBusProxy.new_for_bus(
+                Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_AUTO_START,
+                None, service, '/' + service.replace('.', '/'), interface, None, self.ready)
+
+    def configure(self, *_):
+        self.enabled = {service for service, key in SWITCHES.items()
+                        if not self.preferences or self.preferences.get_boolean(key)}
+        self.databases = {path for service in self.enabled for path in self.paths[service]}
+        for path in self.monitors.keys() - self.databases:
+            self.monitors.pop(path).cancel()
+        if self.day:
+            self.watch_database()
+            self.schedule_refresh()
 
     def ready(self, source, result):
         try:
-            self.proxy = Gio.DBusProxy.new_for_bus_finish(result)
+            proxy = Gio.DBusProxy.new_for_bus_finish(result)
         except GLib.Error:
             return
-        self.proxy.connect('g-properties-changed', self.changed)
-        self.proxy.connect('notify::g-name-owner', self.sync)
-        self.sync()
+        self.proxies[proxy.get_name()] = proxy
+        proxy.connect('g-properties-changed', self.changed)
+        proxy.connect('notify::g-name-owner', self.sync)
+        self.sync(proxy)
 
     def watch(self, day):
         self.day = day
-        self.recorded = history(self.database, day)
         self.watch_database()
+        self.recorded = self.read_history()
         return self.intervals()
 
+    def read_history(self):
+        return [row for path in self.databases for row in history(path, self.day)]
+
     def watch_database(self):
-        if self.monitor is None and self.database.parent.is_dir():
+        for path in self.databases:
+            if path in self.monitors or not path.parent.is_dir():
+                continue
             try:
-                directory = Gio.File.new_for_path(str(self.database.parent))
-                self.monitor = directory.monitor_directory(Gio.FileMonitorFlags.NONE, None)
-                self.monitor.connect('changed', self.file_changed)
+                directory = Gio.File.new_for_path(str(path.parent))
+                monitor = directory.monitor_directory(Gio.FileMonitorFlags.NONE, None)
+                monitor.connect('changed', self.file_changed)
+                self.monitors[path] = monitor
             except GLib.Error:
                 pass
 
     def file_changed(self, monitor, file, other, event):
         if event == Gio.FileMonitorEvent.CHANGED and file.get_basename() in (
-                self.database.name, self.database.name + '-wal'):
+                'database.sqlite', 'database.sqlite-wal'):
             self.schedule_refresh()
 
     def schedule_refresh(self):
@@ -128,15 +227,18 @@ class Pomodoro:
 
     def refresh(self):
         self.pending = 0
-        self.recorded = history(self.database, self.day)
+        self.recorded = self.read_history()
         self.publish()
         return GLib.SOURCE_REMOVE
 
     def intervals(self):
-        current = live_interval(self.day, *self.active) if self.active else None
-        if not current:
-            return self.recorded
-        return [*self.recorded, current]
+        sessions = self.recorded.copy()
+        for service in self.enabled:
+            if service in self.active:
+                current = live_interval(self.day, *self.active[service])
+                if current:
+                    sessions.append(current)
+        return merge_intervals(sessions)
 
     def publish(self):
         if self.day:
@@ -146,21 +248,29 @@ class Pomodoro:
         # Elapsed is broadcast every second. The range is fixed between
         # transitions, so no database queries or repaints are needed per tick.
         if invalidated or changed.unpack().keys() != {'Elapsed'}:
-            self.sync()
+            self.sync(proxy)
 
-    def sync(self, *_):
+    def sync(self, proxy, *_):
         def prop(name, default):
-            value = self.proxy.get_cached_property(name)
+            value = proxy.get_cached_property(name)
             return value.unpack() if value is not None else default
 
-        previous = self.active
-        self.active = None
-        if self.proxy.get_name_owner() and prop('State', '') == 'pomodoro':
-            self.active = timer_range(GLib.get_real_time() / GLib.USEC_PER_SEC,
+        # Keep each timer's start and pause state independent, even when hidden.
+        service = proxy.get_name()
+        previous = self.active.pop(service, None)
+        current = None
+        if proxy.get_name_owner() and prop('State', '') == 'pomodoro':
+            if service == FOCUS:
+                current = focus_range(prop)
+            else:
+                current = timer_range(GLib.get_real_time() / GLib.USEC_PER_SEC,
                                       prop('Elapsed', 0), prop('StateDuration', 0),
-                                      prop('IsPaused', False), previous, self.settings)
-        self.watch_database()
-        if previous != self.active:
-            if previous and not self.active:
-                self.schedule_refresh()
-            self.publish()
+                                      prop('IsPaused', False), previous, self.gnome_settings)
+        if current:
+            self.active[service] = current
+        if service in self.enabled:
+            self.watch_database()
+            if previous != current:
+                if previous and not current:
+                    self.schedule_refresh()
+                self.publish()

@@ -17,6 +17,7 @@ export class Calendar {
             flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE,
         });
         launcher.setenv('GI_TYPELIB_PATH', this._dir.get_child('typelibs').get_path(), true);
+        launcher.setenv('GSETTINGS_SCHEMA_DIR', this._dir.get_child('schemas').get_path(), true);
         this._process = launcher.spawnv(['/usr/bin/python3', '-B', this._dir.get_child('calendar.py').get_path()]);
         this._output = this._process.get_stdin_pipe();
         this._input = new Gio.DataInputStream({base_stream: this._process.get_stdout_pipe()});

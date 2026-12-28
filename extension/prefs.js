@@ -109,7 +109,7 @@ function palettePicker(settings) {
 
 export default class DaycatPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
-        window.set_default_size(520, 378);
+        window.set_default_size(520, 568);
         const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
         const page = new Adw.PreferencesPage({title: 'Ruler'});
         const group = new Adw.PreferencesGroup();
@@ -131,6 +131,20 @@ export default class DaycatPreferences extends ExtensionPreferences {
         });
         colors.add(palettePicker(settings));
         page.add(colors);
+
+        const timers = new Adw.PreferencesGroup({
+            title: 'Focus sessions',
+            description: 'Show live and recorded sessions. Overlapping time appears once.',
+        });
+        for (const [key, title] of [
+            ['show-focus-timer', 'Focus Timer'],
+            ['show-gnome-pomodoro', 'GNOME Pomodoro'],
+        ]) {
+            const toggle = new Adw.SwitchRow({title});
+            settings.bind(key, toggle, 'active', Gio.SettingsBindFlags.DEFAULT);
+            timers.add(toggle);
+        }
+        page.add(timers);
         window.add(page);
     }
 }
