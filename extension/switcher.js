@@ -109,7 +109,7 @@ export class WindowSwitcher {
                 return;
             this._snapshot(window, record);
         }, () => record.closeUntil > GLib.get_monotonic_time()
-            ? null : record.profile ?? record.lastGood, this._save);
+            ? null : record.profile ?? record.lastGood, this._save, record.id);
     }
 
     async _snapshot(window, record) {
@@ -199,6 +199,8 @@ export class WindowSwitcher {
 
     async _close(window, record) {
         const generation = this._generation;
+        // A faster peer can disappear while this window is saving its tabs.
+        const partners = this._backend.tilePartners?.(window);
         if (!await this._snapshot(window, record))
             return;
         const profile = record.profile;
@@ -218,7 +220,7 @@ export class WindowSwitcher {
             if (!stillAway())
                 return;
             record.closeUntil = GLib.get_monotonic_time() + CLOSE_GRACE;
-            record.away = this._backend.close(window, profile);
+            record.away = this._backend.close(window, profile, partners);
             if (!record.away)
                 record.closeUntil = 0;
             else if (prompt)

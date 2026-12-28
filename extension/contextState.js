@@ -1,6 +1,7 @@
 import GLib from 'gi://GLib';
 
 import {NO_CONTEXT} from './contexts.js';
+import {validTiling} from './tiling.js';
 import {appVersion, decodeApplication, encodeApplication} from './windowProtocols.js';
 
 // This version covers the envelope and marks only. WindowKeep owns its
@@ -25,7 +26,7 @@ function encodeWindow(record, sequence = null) {
     if (profile) {
         const {content, windows, ...metadata} = profile;
         const [saved] = windows;
-        check(windows.length === 1 && saved.command === null);
+        check(windows.length === 1 && saved.command === null && validTiling(saved.tiling));
         // A window title can contain private text. It is never a binding key.
         row.layout = {...metadata, windows: [{...saved, title: ''}]};
         row.application = encodeApplication(saved.appId, content);
@@ -51,7 +52,7 @@ function decodeWindow(row) {
     if (layout !== null) {
         check(layout.schemaVersion === 1 && layout.provider === 'shell-heuristic-v1' &&
             Array.isArray(layout.windows) && layout.windows.length === 1 &&
-            layout.windows[0].command === null && !('content' in layout));
+            layout.windows[0].command === null && validTiling(layout.windows[0].tiling) && !('content' in layout));
         const content = decodeApplication(layout.windows[0].appId, application);
         profile = {...layout, content};
     } else {

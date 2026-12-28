@@ -8,6 +8,12 @@
 
 Recovery uses the most recent available snapshot. Save your documents before switching. App state can lag a recent edit, tab change or move. Daycat cannot recreate unsaved work, terminal jobs, or private tabs. Without WindowKeep, marks can survive an extension reload, but a mark alone cannot relaunch a window.
 
+## Tiled windows
+
+Daycat saves the split for each marked window. With Ubuntu Tiling Assistant, it also records the floating bounds from before tiling and the IDs of other marked windows in the group. Returning to a context reconnects compatible tiles on the same workspace and monitor. Without a compatible tiler, Daycat restores the split as window positions and sizes.
+
+The optional `layout.windows[0].tiling` object has its own version. Version 1 stores `rect` before gaps and `untiled` (when available) as fractions of the work area. The `partners` array uses persistent Daycat window IDs. Older snapshots can recover side placement from vertical maximization and bounds, but lack the original groups and floating sizes.
+
 ## Privacy and backups
 
 Daycat stores private JSON files under `$XDG_STATE_HOME/daycat/contexts/v1/` (normally `~/.local/state/daycat/contexts/v1/`). Each GNOME Shell gets a separate folder. This follows the [XDG Base Directory specification](https://specifications.freedesktop.org/basedir/latest/).

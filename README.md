@@ -124,6 +124,8 @@ sudo apt install evolution-ews-core
 
 A context groups the windows you use for one activity. Keep a PDF and browser tabs together for **Research**, switch to **Teaching** for a class, then return to your reading without reopening each document. Leave chat unmarked so it stays open all day.
 
+**Keep a split view.** Tile two windows with **Super+←** and **Super+→**, adjust the divider and mark both for the same context. Daycat remembers the split. With Ubuntu Tiling Assistant and tile groups enabled, the windows resize together again on return.
+
 ### Turn contexts on
 
 1. Click the Daycat ruler, open **⚙ Daycat preferences** and turn on **Window contexts**. It’s on by default.

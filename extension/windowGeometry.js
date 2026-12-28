@@ -1,6 +1,8 @@
+import {relativeFrame, rememberTiling} from './tiling.js';
+
 // A manual close has no asynchronous capture step. Read the final frame
 // while Mutter still has the window, workspace and monitor.
-export function rememberFrame(profile, window) {
+export function rememberFrame(profile, window, partners = []) {
     const [saved] = profile.windows;
     const {x, y, width, height} = window.get_frame_rect();
     const monitor = window.get_monitor();
@@ -11,15 +13,13 @@ export function rememberFrame(profile, window) {
     if (area.width <= 0 || area.height <= 0)
         return;
     saved.absolute[profile.layout] = {x, y, width, height};
-    saved.relative = {
-        x: (x - area.x) / area.width, y: (y - area.y) / area.height,
-        width: width / area.width, height: height / area.height,
-    };
+    saved.relative = relativeFrame(saved.absolute[profile.layout], area);
     saved.monitor = monitor;
     saved.workspace = workspace.index();
     saved.maximized = window.get_maximize_flags?.() ?? window.get_maximized?.() ?? 0;
     saved.fullscreen = window.is_fullscreen();
     saved.minimized = !!window.minimized;
+    rememberTiling(saved, window, area, partners);
 }
 
 // WindowKeep fits the destination inside a single work area. A browser can

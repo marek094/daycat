@@ -7,6 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {WINDOWKEEP, windowKeepAvailable} from './windowkeep.js';
 import {browserFrame, correctFrame, rememberFrame} from './windowGeometry.js';
+import {loadAssistant, placementProfile, planTile, tilePartners} from './tiling.js';
 import {encodeApplication, isBrowser} from './windowProtocols.js';
 import {accessible, appKind, windowState} from './windowState.js';
 
@@ -184,6 +185,7 @@ export class WindowLayouts {
         this._browserIds = new WeakMap();
         this._browserTabs = new WeakMap();
         this._frameChecks = new Map();
+        this._marked = new Map();
         this._cancel = new Gio.Cancellable();
         this._restores = new Set();
         this._skipped = new Set();
@@ -241,16 +243,19 @@ export class WindowLayouts {
 
     // Chromium can send another Wayland configure after its first frame.
     // Check briefly, and immediately yield to user moves or monitor changes.
-    _checkFrame(window, target, workspace, monitor) {
+    _checkFrame(window, target, workspace, monitor, tiled = false) {
         this._frameChecks.get(window)?.();
+        // A keyboard shortcut can untile or replace a tile without a grab.
+        const appliedTile = tiled && window.isTiled ? window.tiledRect : null;
         let checks = 0;
         const grab = global.display.connect('grab-op-begin', (_display, grabbed) => {
-            if (grabbed === window)
+            if (grabbed === window || (tiled && grabbed?.isTiled))
                 stop();
         });
         const monitors = Main.layoutManager.connect('monitors-changed', () => stop());
         const timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 180, () => {
-            if (!window.get_compositor_private() || window.is_fullscreen()) {
+            if (!window.get_compositor_private() || window.is_fullscreen() ||
+                (appliedTile && (!window.isTiled || window.tiledRect !== appliedTile))) {
                 stop();
                 return GLib.SOURCE_REMOVE;
             }
@@ -258,7 +263,8 @@ export class WindowLayouts {
                 window.change_workspace(workspace);
             if (window.get_monitor() !== monitor && Main.layoutManager.monitors[monitor])
                 window.move_to_monitor(monitor);
-            if (window.get_maximize_flags?.() ?? window.get_maximized?.()) {
+            const flags = window.get_maximize_flags?.() ?? window.get_maximized?.();
+            if (flags && (!tiled || flags === Meta.MaximizeFlags.BOTH)) {
                 if (typeof window.set_unmaximize_flags === 'function') {
                     window.set_unmaximize_flags(Meta.MaximizeFlags.BOTH);
                     window.unmaximize();
@@ -282,12 +288,16 @@ export class WindowLayouts {
         this._frameChecks.set(window, stop);
     }
 
+    tilePartners(window) {
+        return tilePartners(Main.extensionManager, this._marked, window);
+    }
+
     // WindowKeep may still be placing this window. Capture the current
     // frame without changing the target of an in-progress restore.
     checkpoint(window, profile) {
         const [saved] = profile.windows;
         const copy = {...profile, windows: [{...saved, absolute: {...saved.absolute}}]};
-        rememberFrame(copy, window);
+        rememberFrame(copy, window, this.tilePartners(window));
         return copy;
     }
 
@@ -300,7 +310,8 @@ export class WindowLayouts {
         }
     }
 
-    watch(window, changed, getProfile, save) {
+    watch(window, changed, getProfile, save, id) {
+        this._marked.set(window, id);
         const kind = kindFor(window);
         const signals = [];
         const track = (signal, callback) => signals.push(window.connect(signal, callback));
@@ -308,10 +319,12 @@ export class WindowLayouts {
         track('size-changed', save);
         track('workspace-changed', save);
         track('notify::minimized', save);
+        track('notify::maximized-horizontally', save);
+        track('notify::maximized-vertically', save);
         track('unmanaging', () => {
             const profile = getProfile();
             if (profile)
-                rememberFrame(profile, window);
+                rememberFrame(profile, window, this.tilePartners(window));
         });
         let timer = 0;
         if (isBrowser(kind)) {
@@ -355,6 +368,7 @@ export class WindowLayouts {
                 });
         }
         return () => {
+            this._marked.delete(window);
             for (const id of signals)
                 window.disconnect(id);
             if (timer)
@@ -407,6 +421,7 @@ export class WindowLayouts {
             return null;
         // Automatic switches use installed desktop launchers only.
         saved.command = null;
+        rememberFrame(profile, window, this.tilePartners(window));
         validateProfile(profile);
         // App data belongs to Daycat, separate from user-saved WindowKeep layouts.
         profile.content = state;
@@ -487,7 +502,7 @@ export class WindowLayouts {
         return null;
     }
 
-    close(window, profile) {
+    close(window, profile, partners) {
         const [saved] = profile.windows;
         const keep = Main.extensionManager.lookup(WINDOWKEEP);
         if (!this._available(keep) ||
@@ -497,7 +512,7 @@ export class WindowLayouts {
             !window.can_close() || window.get_transient_for() || hasDialog(window))
             return false;
         // Freeze the final frame before teardown can move or resize it.
-        rememberFrame(profile, window);
+        rememberFrame(profile, window, partners);
         // Timer callbacks have no input event and can yield a zero timestamp.
         window.delete(global.get_current_time() || global.display.get_current_time_roundtrip());
         return true;
@@ -513,11 +528,13 @@ export class WindowLayouts {
         // before any filesystem lookup, workspace change or application launch.
         validateProfile(profile);
         const state = profile.content;
+        profile = placementProfile(profile);
+        const [saved] = profile.windows;
+        const assistant = saved.tiling ? await loadAssistant(Main.extensionManager) : null;
         if (state?.uri && !await accessible(state, this._cancel).catch(() => false))
             throw new Error('Saved file or folder unavailable. Kept for the next context switch.');
         if (!this._available(extension) || !RestoreManager)
             return;
-        const [saved] = profile.windows;
         const info = launcher(saved.appId);
         if (!contentLauncher(info, state?.kind))
             throw new Error(`The launcher for ${saved.appId} is no longer available.`);
@@ -593,12 +610,31 @@ export class WindowLayouts {
                     return;
                 }
                 restored = true;
+                const original = window.get_frame_rect();
+                const key = signature(op.outputs);
+                const workspace = op.workspaces[Math.min(saved.workspace, op.workspaces.length - 1)];
+                const connector = profile.monitors.find(m => m.index === saved.monitor)?.connector;
+                const monitor = op.outputs.find(m => m.connector === connector)?.index ?? Main.layoutManager.primaryIndex;
+                const tile = !saved.maximized && !saved.fullscreen && saved.tiling && planTile(saved.tiling,
+                    workspace.get_work_area_for_monitor(monitor), monitor, assistant);
+                if (tile)
+                    item = {...item, absolute: {...item.absolute, [key]: tile.frame}};
                 super.place(op, window, item);
-                if (isBrowser(kindFor(window)) && signature) {
-                    const target = browserFrame(profile, signature(op.outputs));
-                    if (target)
-                        layouts._checkFrame(window, target, op.workspaces[saved.workspace], saved.monitor);
+                if (tile?.apply) {
+                    tile.apply(window, layouts._marked, original).catch(error =>
+                        console.warn('Daycat restored tile geometry only', error));
+                    if (saved.above)
+                        window.make_above();
+                    if (saved.minimized)
+                        window.minimize();
+                } else if (tile && saved.tiling.rect.height === 1) {
+                    // Keep the vertical constraint without calling maximize(),
+                    // even when the optional tiling extension is unavailable.
+                    window.set_maximize_flags?.(Meta.MaximizeFlags.VERTICAL);
                 }
+                const target = tile?.frame ?? (isBrowser(kindFor(window)) ? browserFrame(profile, key) : null);
+                if (target)
+                    layouts._checkFrame(window, target, workspace, monitor, !!tile);
                 if (terminalTabs && !cancel.is_cancelled())
                     addTerminalTabs(window, state.tabs, cancel);
             }
@@ -652,6 +688,7 @@ export class WindowLayouts {
 
     destroy() {
         this._cancel.cancel();
+        this._marked.clear();
         for (const stop of this._frameChecks.values())
             stop();
         if (this._notice)

@@ -72,9 +72,25 @@ const snapshot = {
         missing: cases.slice(1).map(record), target: 'work',
     },
 };
+const split = {
+    version: 1, rect: {x: 0.6, y: 0, width: 0.4, height: 1},
+    untiled: {x: 0.1, y: 0.2, width: 0.5, height: 0.5},
+    partners: [snapshot.windows.live.get(19).id],
+};
+snapshot.windows.missing[0].profile.windows[0].tiling = split;
 const raw = encodeSession(session, snapshot);
 check(!raw.includes('Private title'), 'Omit titles');
 const decoded = decodeSession(session, raw);
+check(JSON.stringify(decoded.windows.missing[0].profile.windows[0].tiling) === JSON.stringify(split),
+    'Tiling and the logical ID of its partner survive persistence');
+for (const bad of [{version: 2}, {rect: {...split.rect, width: 4}}, {partners: [55]}]) {
+    const invalid = JSON.parse(raw);
+    Object.assign(invalid.records[2].layout.windows[0].tiling, bad);
+    const read = decodeSession(session, JSON.stringify(invalid));
+    check(read.protectedSource && read.deferred.length === 1 &&
+        JSON.stringify(read.deferred[0]) === JSON.stringify(invalid.records[2]),
+        'Preserve an unsupported tile without launching it');
+}
 check(decoded.windows.live.get(19).profile.content.urls.length === 2, 'Live Brave state');
 check(decoded.windows.live.get(20).tags.has('work'), 'Marks independent of layout availability');
 check(decoded.windows.missing.length === cases.length - 1 && !decoded.deferred.length, 'All apps decoded');
