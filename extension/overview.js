@@ -9,12 +9,30 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {WindowPreview} from 'resource:///org/gnome/shell/ui/windowPreview.js';
 
-import {tagGradient} from './colors.js';
+import {paintGradient, tagGradient} from './colors.js';
 import {currentContext, WindowMarks} from './contexts.js';
 import {column} from './widgets.js';
 
 const {CENTER} = Clutter.ActorAlign;
 const color = (key, palette) => '#' + tagGradient(key, palette)[0].toString(16).padStart(6, '0');
+
+function overviewTint({x, y, width, height}, gradient) {
+    // The ruler gradient only varies horizontally. Stretch one row across the
+    // monitor to avoid allocating a full-resolution surface on large displays.
+    const tint = new St.DrawingArea({
+        x, y, width, height: 1, scale_y: height, opacity: 85, reactive: false,
+    });
+    tint.connect('repaint', area => {
+        const cr = area.get_context();
+        try {
+            paintGradient(cr, gradient, 0, 0, ...area.get_surface_size());
+        } finally {
+            cr.$dispose();
+        }
+    });
+    Main.layoutManager.overviewGroup.insert_child_at_index(tint, 0);
+    return tint;
+}
 
 function positionBadge(badge, preview, title) {
     const source = preview.window_container;
@@ -119,10 +137,15 @@ export class WindowContexts {
         this._agenda = agenda;
         this._marks = new WindowMarks(owner);
         this._badges = new Map();
+        this._tints = [];
         this._containers = new WeakSet();
         const sync = () => this._sync();
         Main.overview.connectObject('showing', sync, 'shown', sync, owner);
         global.workspace_manager.connectObject('active-workspace-changed', sync, owner);
+        Main.layoutManager.connectObject('monitors-changed', () => {
+            this._clearTints();
+            this._sync();
+        }, owner);
         Main.uiGroup.connectObject('destroy', () => this._clear(), owner);
         owner.connect('destroy', () => this._clear());
     }
@@ -137,7 +160,14 @@ export class WindowContexts {
         this._sync();
     }
 
+    _clearTints() {
+        for (const tint of this._tints)
+            tint.destroy();
+        this._tints = [];
+    }
+
     _clear() {
+        this._clearTints();
         for (const badge of this._badges.values())
             badge.destroy();
     }
@@ -145,6 +175,11 @@ export class WindowContexts {
     _sync() {
         if (!Main.overview.visible)
             return;
+
+        if (this._context && !this._tints.length) {
+            const gradient = tagGradient(this._context.key, this._palette);
+            this._tints = Main.layoutManager.monitors.map(monitor => overviewTint(monitor, gradient));
+        }
 
         // Shell creates a separate preview for each workspace a window is on.
         // Watch only the window containers, leaving Shell's gestures intact.
