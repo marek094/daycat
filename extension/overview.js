@@ -11,6 +11,7 @@ import {WindowPreview} from 'resource:///org/gnome/shell/ui/windowPreview.js';
 
 import {tagGradient} from './colors.js';
 import {currentContext, WindowMarks} from './contexts.js';
+import {column} from './widgets.js';
 
 const {CENTER} = Clutter.ActorAlign;
 const color = (key, palette) => '#' + tagGradient(key, palette)[0].toString(16).padStart(6, '0');
@@ -56,7 +57,7 @@ function contextMenu(button, window, current, marks, agenda, refresh) {
     new PopupMenu.PopupMenuManager(button).addMenu(menu);
     const header = new St.Label({text: 'Window contexts', style_class: 'daycat-context-heading'});
     const status = new St.Label({style_class: 'daycat-context-status'});
-    const rows = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
+    const rows = column();
     const scroll = new St.ScrollView({
         style_class: 'daycat-context-list', child: rows,
         hscrollbar_policy: St.PolicyType.NEVER, overlay_scrollbars: true,
@@ -172,12 +173,16 @@ export class WindowContexts {
             style_class: 'daycat-context-toggle'});
         const content = new St.BoxLayout({style_class: 'daycat-context-content'});
         const icon = new St.Icon({y_align: CENTER});
-        const title = new St.Label({y_align: CENTER, text: '🐈 Contexts'});
+        const title = new St.Label({y_align: CENTER, text: 'Contexts'});
         content.add_child(icon);
         main.set_child(content);
         badge.add_child(main);
         const options = new St.BoxLayout({style_class: 'daycat-context-content'});
-        (current ? content : options).add_child(title);
+        // Keep the emoji visible when the title changes or the preview is narrow.
+        const labelBox = current ? content : options;
+        labelBox.add_child(new St.Label({y_align: CENTER, text: '🐈',
+            style_class: 'daycat-context-emoji'}));
+        labelBox.add_child(title);
         options.add_child(new St.Icon({icon_name: 'pan-down-symbolic', y_align: CENTER}));
         const more = new St.Button({can_focus: true, child: options,
             style_class: 'daycat-context-more', accessible_name: 'Daycat, window contexts'});
@@ -197,7 +202,7 @@ export class WindowContexts {
                 main.checked = this._marks.has(window, current.key);
                 const action = main.checked ? `Remove from ${current.label}` : `Add to ${current.label}`;
                 main.accessible_name = `Daycat, ${action}`;
-                title.text = main.checked ? current.label : action;
+                title.text = current.label;
                 icon.icon_name = main.checked ? 'object-select-symbolic' : 'list-add-symbolic';
                 badge.style = main.checked ? `border-color: ${color(current.key, this._palette)};` : null;
             }

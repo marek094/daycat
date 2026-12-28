@@ -125,7 +125,7 @@ def test_contexts():
     external('Workshop: Paper', '20270401T100000Z', '20270401T110000Z')
     external('repeating', '20270405T090000Z', '20270405T100000Z',
              'CATEGORIES:Sport\r\nRRULE:FREQ=DAILY;COUNT=4\r\n')
-    external('cancelled', '20270414T090000Z', '20270414T100000Z',
+    external('cancelled-context', '20270414T090000Z', '20270414T100000Z',
              'STATUS:CANCELLED\r\nCATEGORIES:Cancelled\r\n')
     external('today', '20270415T210000Z', '20270415T220000Z', 'CATEGORIES:Family\r\n')
     external('tomorrow', '20270415T220000Z', '20270415T230000Z', 'CATEGORIES:Future\r\n')

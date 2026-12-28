@@ -13,6 +13,7 @@ import {Calendar} from './calendar.js';
 import {colorEvents, paintInterval} from './colors.js';
 import {MAX_LENGTH, TaskStore} from './tasks.js';
 import {FULL_DAY, STEP, dayKey, overlaps, parseTime, time} from './timeline.js';
+import {column} from './widgets.js';
 
 const {CENTER} = Clutter.ActorAlign;
 
@@ -31,15 +32,6 @@ function action(icon, name, onClick) {
 function enable(button, enabled) {
     button.reactive = button.can_focus = enabled;
     button.opacity = enabled ? 255 : 70;
-}
-
-function column(styleClass) {
-    const box = new St.BoxLayout({style_class: styleClass});
-    if ('orientation' in box)
-        box.orientation = Clutter.Orientation.VERTICAL;
-    else
-        box.vertical = true;
-    return box;
 }
 
 export class Agenda {

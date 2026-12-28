@@ -37,6 +37,12 @@ def standalone(component):
                 KIND.ATTENDEE_PROPERTY, KIND.ORGANIZER_PROPERTY)))
 
 
+def cancelled(component):
+    # Older libical returns an invalid enum when STATUS is absent.
+    status = component.get_first_property(KIND.STATUS_PROPERTY)
+    return status is not None and status.get_status() == ICal.PropertyStatus.CANCELLED
+
+
 def category(component):
     # libical expands comma-separated categories into individual properties.
     prop = component.get_first_property(KIND.CATEGORIES_PROPERTY)
@@ -151,7 +157,7 @@ class Calendar:
         failed = self.unavailable
 
         def instance(component, start, end, *_):
-            if component.get_status() == ICal.PropertyStatus.CANCELLED:
+            if cancelled(component):
                 return True
             when = start.as_timet_with_zone(start.get_timezone() or self.zone)
             if when >= finish or end.as_timet_with_zone(end.get_timezone() or self.zone) <= begin:
@@ -177,9 +183,7 @@ class Calendar:
         failed = self.unavailable
         for source, client in self.clients.items():
             def instance(component, start, end, *_):
-                # Older libical returns an invalid enum when STATUS is absent.
-                status = component.get_first_property(KIND.STATUS_PROPERTY)
-                if start.is_date() or (status and status.get_status() == ICal.PropertyStatus.CANCELLED):
+                if start.is_date() or cancelled(component):
                     return True
                 a, b = self.minutes(start), self.minutes(end)
                 if a >= 1440 or b <= 0:
