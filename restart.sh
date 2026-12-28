@@ -1,3 +1,15 @@
+
+
+
+
+
+
+
+
+
+
+
+
 #!/usr/bin/env bash
 # Build the working tree and reinstall Daycat in the user's running GNOME Shell.
 set -euo pipefail
