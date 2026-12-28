@@ -6,6 +6,7 @@ import St from 'gi://St';
 
 import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 import {CheckBox} from 'resource:///org/gnome/shell/ui/checkBox.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as ShellEntry from 'resource:///org/gnome/shell/ui/shellEntry.js';
 
 import {Calendar} from './calendar.js';
@@ -111,11 +112,33 @@ export class Agenda {
             null, Gio.DBusCallFlags.NONE, -1, null, (bus, result) => {
                 try {
                     bus.call_finish(result);
-                    this._menu.close();
-                } catch {
+                } catch (error) {
+                    // GNOME 46 shares one preferences dialog across all extensions.
+                    if (error.message.includes('Already showing a prefs dialog')) {
+                        this._showExistingPreferences();
+                        return;
+                    }
+                    console.error('Could not open Daycat preferences', error);
                     this._notify('Could not open Daycat preferences.');
+                    return;
                 }
+                this._menu.close();
             });
+    }
+
+    _showExistingPreferences() {
+        const window = global.get_window_actors()
+            .map(actor => actor.meta_window)
+            .find(win => win?.get_wm_class() === 'org.gnome.Shell.Extensions');
+        if (!window) {
+            this._notify('Close the open extension preferences window and try again.');
+            return;
+        }
+
+        this._menu.close();
+        Main.activateWindow(window);
+        if (window.title !== 'Daycat')
+            Main.notify('Daycat', 'Close the other extension’s preferences, then click the gear again.');
     }
 
     _openCalendar(event = null) {
