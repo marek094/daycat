@@ -7,7 +7,7 @@ import {WindowPreview} from 'resource:///org/gnome/shell/ui/windowPreview.js';
 
 import {paintGradient, tagGradient} from './colors.js';
 import {color, contextMenu, ContextPicker} from './contextMenu.js';
-import {ContextSelection, WindowMarks} from './contexts.js';
+import {ContextSelection, WindowMarks, withWindowCounts} from './contexts.js';
 import {ContextStore} from './contextStore.js';
 import {watchSessionEnd} from './sessionEnd.js';
 import {WindowSwitcher} from './switcher.js';
@@ -183,14 +183,18 @@ export class WindowContexts {
     }
 
     get resumeLabel() {
-        return this._selection.resumeLabel;
+        return withWindowCounts(this._selection.resumeLabel, this._switcher.preview(this._selection.calendar));
     }
 
     intervalLabel(bar, clickable) {
         // The ruler clips bars at its edges. Show the original calendar times.
         const event = this._agenda.events.find(item => item.id === bar.id) ?? bar;
-        const count = clickable ? this._switcher.reopenCount(bar.context.key) : 0;
-        return this._selection.intervalLabel(bar.context, event, count);
+        const label = this._selection.intervalLabel(bar.context, event);
+        if (!clickable)
+            return label;
+        const pin = this._selection.pinFor(bar.context);
+        const target = pin ?? this._selection.calendar;
+        return withWindowCounts(label, this._switcher.preview(target), pin ? null : target?.label);
     }
 
     choose(tag) {

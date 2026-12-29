@@ -94,14 +94,27 @@ function fixture() {
     check(closes.length === 1 && closes[0] === outgoing, 'Close only eligible marked windows');
     check(marks.members(b.key).has(shared) && marks.members(b.key).has(incoming), 'Keep all incoming windows');
     check(marks.choices(null, b, []).some(tag => tag.key === c.key), 'Keep missing tags selectable');
-    check(switcher.reopenCount(a.key) === 1 && switcher.reopenCount(b.key) === 0,
-        'Preview only missing windows, excluding live and shared ones');
+    const preview = (target, close, reopen) => {
+        const counts = switcher.preview(target);
+        check(counts.close === close && counts.reopen === reopen,
+            `Expected ${close} closes and ${reopen} reopens, got ${JSON.stringify(counts)}`);
+    };
+    preview(a, 1, 1); // The shared window stays, the outgoing one returns.
+    preview(b, 0, 0);
+    preview(c, 2, 1); // The unmarked and unsafe windows stay open.
+    preview(null, 0, 0);
+    preview(NO_CONTEXT, 2, 0);
+    backend.canClose = window => window !== incoming;
+    preview(a, 0, 1);
+    delete backend.canClose;
+    check(closes.length === 1 && !opens.length && switcher.snapshot().target === b.key,
+        'Preview has no side effects');
     backend.ready = false;
-    check(!switcher.reopenCount(a.key), 'No launch preview while WindowKeep is unavailable');
+    preview(a, 0, 0);
     backend.ready = true;
     switcher.switchTo({...b});
     switcher.switchTo(c);
-    check(!switcher.reopenCount(a.key), 'Do not count a window already queued for launch');
+    check(!switcher.preview(a).reopen, 'Do not count a window already queued for launch');
     await flush();
     check(opens.length === 1 && opens[0].workspace === 7, 'Use the most recent snapshot');
     check(marks.has(opens[0], a.key) && marks.has(opens[0], c.key), 'Rebind all tags');
@@ -333,6 +346,7 @@ for (const cancel of ['none', 'switch back', 'remove mark', 'disable', 'already 
     switcher.switchTo(b);
     await flush();
     check(closes.length === 1 && closes[0] === folders, 'Close a tab group only once');
+    check(switcher.preview(a).reopen === 2, 'Preview the actual number of Files windows to reopen');
     switcher.switchTo(a);
     await flush();
     check(opens.length === 2 && marks.members(c.key).size === 2, 'Each reopened folder keeps every tag');

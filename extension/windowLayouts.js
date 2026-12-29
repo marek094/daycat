@@ -467,14 +467,18 @@ export class WindowLayouts {
         return null;
     }
 
+    canClose(window, profile) {
+        return appIdFor(window) === profile.windows[0].appId && window.can_close() &&
+            !window.get_transient_for() && !hasDialog(window);
+    }
+
     close(window, profile, partners) {
         const [saved] = profile.windows;
         const keep = Main.extensionManager.lookup(WINDOWKEEP);
-        if (!this._available(keep) ||
+        if (!this._available(keep) || !this.canClose(window, profile) ||
             saved.stableSequence !== window.get_stable_sequence() ||
-            appIdFor(window) !== saved.appId || !contentLauncher(launcher(saved.appId, window), profile.content?.kind) ||
-            (profile.content && saved.title !== window.get_title()) ||
-            !window.can_close() || window.get_transient_for() || hasDialog(window))
+            !contentLauncher(launcher(saved.appId, window), profile.content?.kind) ||
+            (profile.content && saved.title !== window.get_title()))
             return false;
         // Freeze the final frame before teardown can move or resize it.
         rememberFrame(profile, window, partners);

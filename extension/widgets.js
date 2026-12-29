@@ -21,7 +21,7 @@ export class IntervalLabel {
         this._ruler = ruler;
         const label = this._label = new St.Label({
             style_class: 'dash-label', visible: false, reactive: false,
-            style: 'max-width: 22em;',
+            style: 'max-width: 34em;',
         });
         // Keep the time or action at the end of long context names visible.
         label.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;

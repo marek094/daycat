@@ -83,6 +83,17 @@ export function currentContext(events, minute) {
 // latter is a request to put away all marked windows.
 export const NO_CONTEXT = Object.freeze({key: '', label: 'No context'});
 
+export function withWindowCounts(label, {close, reopen}, destination = null) {
+    if (!close && !reopen)
+        return label;
+    if (destination)
+        label += ` → ${destination}`;
+    if (close && reopen)
+        return `${label} · Close ${close} · Reopen ${reopen}`;
+    const count = close || reopen;
+    return `${label} · ${close ? 'Close' : 'Reopen'} ${count} ${count === 1 ? 'window' : 'windows'}`;
+}
+
 export class ContextSelection {
     calendar = null;
     manual = null;
@@ -96,8 +107,13 @@ export class ContextSelection {
         return this.ending ? NO_CONTEXT : this.manual ?? this.calendar;
     }
 
+    // Both hovering and clicking the pinned occurrence mean resuming the calendar.
+    pinFor(tag) {
+        return tag?.marker && tag.marker === this.manual?.marker ? null : tag;
+    }
+
     choose(tag) {
-        this.manual = tag?.marker && tag.marker === this.manual?.marker ? null : tag;
+        this.manual = this.pinFor(tag);
     }
 
     // A pick from the overview has a tag but no occurrence. Once attached,
@@ -136,7 +152,7 @@ export class ContextSelection {
         return this.calendar ? `${this.calendar.label} · Resume calendar` : 'Resume calendar';
     }
 
-    intervalLabel(context, event, reopen = 0) {
+    intervalLabel(context, event) {
         const {key, label, marker} = context;
         const pinned = this.manual?.marker ? marker === this.manual.marker : key === this.manual?.key;
         if (pinned)
@@ -144,9 +160,7 @@ export class ContextSelection {
         if (!this.manual && this.calendar && this.calendar.eventId === event.id)
             return `${label} · Active`;
 
-        const range = `${time(event.start)}–${time(event.end)}`;
-        const windows = reopen ? ` · Reopen ${reopen} ${reopen === 1 ? 'window' : 'windows'}` : '';
-        return `${label} · ${range}${windows}`;
+        return `${label} · ${time(event.start)}–${time(event.end)}`;
     }
 }
 

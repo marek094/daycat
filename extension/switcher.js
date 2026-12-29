@@ -26,16 +26,24 @@ export class WindowSwitcher {
             yield record.tags;
     }
 
-    // Count only launches a switch would request. Shared live windows stay open.
-    reopenCount(key) {
-        if (!this._missing.size || key === this._target?.key || this._backend.ready === false)
-            return 0;
-        let count = 0;
-        for (const record of this._missing) {
-            if (!record.queued && record.tags.has(key))
-                count++;
+    _incoming(key) {
+        return [...this._missing].filter(record => !record.queued && record.tags.has(key));
+    }
+
+    // Hover must never capture a document, check files or start a restore.
+    // Use the last verified layout. The switch itself always takes a fresh one.
+    preview(target) {
+        const counts = {close: 0, reopen: 0};
+        if (!target || this._ending || this.empty || this._backend.ready === false ||
+            (target.key === this._target?.key && !this._waiting))
+            return counts;
+        for (const [window, record] of this._live) {
+            if (!record.away && !record.tags.has(target.key) && record.profile &&
+                this._backend.canClose?.(window, record.profile) !== false)
+                counts.close++;
         }
-        return count;
+        counts.reopen = this._incoming(target.key).length;
+        return counts;
     }
 
     get empty() {
@@ -216,10 +224,8 @@ export class WindowSwitcher {
                 this._close(window, record);
             }
         }
-        for (const record of this._missing) {
-            if (record.tags.has(target.key))
-                this._queueOpen(record);
-        }
+        for (const record of this._incoming(target.key))
+            this._queueOpen(record);
     }
 
     async _close(window, record) {

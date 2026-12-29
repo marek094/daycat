@@ -1,7 +1,7 @@
 import Gio from 'gi://Gio';
 
 import {
-    ContextClick, ContextSelection, currentContext, intervalContext, NO_CONTEXT, WindowMarks,
+    ContextClick, ContextSelection, currentContext, intervalContext, NO_CONTEXT, WindowMarks, withWindowCounts,
 } from '../extension/contexts.js';
 import {saveMarkedWindows, windowKeepAvailable} from '../extension/windowkeep.js';
 
@@ -108,20 +108,27 @@ const lesson = {id: 'lesson', text: 'Teaching: Review', start: 840, end: 930};
 const call = {id: 'call', text: 'Team: Call', start: 855, end: 870};
 const later = {...lesson, id: 'later', start: 990, end: 1020};
 const schedule = [lesson, call, later];
-const hint = (event, count = 0) => hints.intervalLabel(intervalContext(day, event), event, count);
+const hint = event => hints.intervalLabel(intervalContext(day, event), event);
 hints.update(schedule, 847);
 equal(hint(lesson), 'Teaching · Active');
 equal(hint(later), 'Teaching · 16:30–17:00');
 hints.update(schedule, 855);
 equal(hint(call), 'Team · Active');
 equal(hint(lesson), 'Teaching · 14:00–15:30');
-equal(hint(lesson, 1), 'Teaching · 14:00–15:30 · Reopen 1 window');
-equal(hint(lesson, 3), 'Teaching · 14:00–15:30 · Reopen 3 windows');
+equal(withWindowCounts(hint(lesson), {close: 0, reopen: 0}), hint(lesson));
+equal(withWindowCounts(hint(lesson), {close: 1, reopen: 0}), 'Teaching · 14:00–15:30 · Close 1 window');
+equal(withWindowCounts(hint(lesson), {close: 0, reopen: 3}), 'Teaching · 14:00–15:30 · Reopen 3 windows');
+equal(withWindowCounts(hint(lesson), {close: 2, reopen: 3}), 'Teaching · 14:00–15:30 · Close 2 · Reopen 3');
 hints.choose(intervalContext(day, later));
+equal(hints.pinFor(intervalContext(day, later)), null);
+equal(hints.pinFor(intervalContext(day, lesson)), intervalContext(day, lesson));
 equal(hint(later), 'Teaching · Pinned');
+equal(withWindowCounts(hint(later), {close: 1, reopen: 2}, hints.calendar.label),
+    'Teaching · Pinned → Team · Close 1 · Reopen 2');
 equal(hint(lesson), 'Teaching · 14:00–15:30');
 equal(hint(call), 'Team · 14:15–14:30');
 equal(hints.resumeLabel, 'Team · Resume calendar');
+equal(withWindowCounts(hints.resumeLabel, {close: 0, reopen: 1}), 'Team · Resume calendar · Reopen 1 window');
 hints.update(schedule, 930);
 equal(hints.resumeLabel, 'Resume calendar');
 hints.choose({key: 'team', label: 'Team'});

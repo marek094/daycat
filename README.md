@@ -11,7 +11,7 @@ A daily timeline for the GNOME Shell top bar.
 - Place five-minute ticks at the top or bottom under **⚙ → Tick position**.
 - GNOME Calendar events sync live and stack when they overlap. A same-day restart shows the last ruler while Calendar loads.
 - Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).
-- Hover a tagged interval to see its context name. Click to reopen its windows. Click the ghost cat to resume **Follow calendar**.
+- Hover a tagged interval to preview how many windows would close or reopen. Click to switch contexts. Click the ghost cat to resume **Follow calendar**.
 - Press **Super** and use **🐈** beside Search to pick a context, **No context** or **Follow calendar**. The background matches the active tag.
 - Hover a window and click **🐈** beside **×** to mark it. Use **▾** for multiple tags from the last 30 days.
 - With WindowKeep, reopen marked windows at login and when a tagged event starts. [Context guide](#window-contexts-guide) · [Supported apps](#supported-apps-for-context-saving)
