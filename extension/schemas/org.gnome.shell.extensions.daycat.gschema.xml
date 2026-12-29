@@ -33,6 +33,11 @@
       <default>'bottom'</default>
       <summary>Edge of the ruler for minute ticks</summary>
     </key>
+    <key name="single-interval-thickness" type="i">
+      <range min="50" max="150"/>
+      <default>100</default>
+      <summary>Thickness of non-overlapping calendar intervals in percent</summary>
+    </key>
     <key name="ruler-preview" type="(ssa(iiib))">
       <default>('', '', [])</default>
       <summary>Last local date, time zone and intervals to draw while Calendar starts</summary>

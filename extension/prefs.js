@@ -86,6 +86,24 @@ function choices(settings, key) {
     };
 }
 
+function thicknessRow(settings) {
+    const row = new Adw.ActionRow({
+        title: 'Interval thickness',
+        subtitle: 'Applies to events that don’t overlap.',
+    });
+    const slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 50, 150, 1);
+    slider.valign = Gtk.Align.CENTER;
+    slider.width_request = 200;
+    slider.update_property([Gtk.AccessibleProperty.LABEL], [row.title]);
+    slider.add_mark(100, Gtk.PositionType.BOTTOM, null);
+    slider.set_format_value_func((_scale, value) => `${Math.round(value)}%`);
+    slider.value_pos = Gtk.PositionType.RIGHT;
+    slider.draw_value = true;
+    settings.bind('single-interval-thickness', slider.adjustment, 'value', Gio.SettingsBindFlags.DEFAULT);
+    row.add_suffix(slider);
+    return row;
+}
+
 function palettePicker(settings) {
     const picker = choices(settings, 'palette');
     for (const [name, palette] of Object.entries(PALETTES)) {
@@ -154,6 +172,7 @@ export default class DaycatPreferences extends ExtensionPreferences {
         position.add('top', 'Top');
         row.add_suffix(position.group);
         group.add(row);
+        group.add(thicknessRow(settings));
         page.add(group);
 
         const colors = new Adw.PreferencesGroup({

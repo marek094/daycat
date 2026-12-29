@@ -165,5 +165,14 @@ assertEqual(preferences.set_string('tick-position', 'top'), true);
 assertEqual(new Gio.Settings({settings_schema: schema}).get_string('tick-position'), 'top');
 preferences.reset('tick-position');
 assertEqual(changes, ['top', 'bottom']);
+const thicknessKey = 'single-interval-thickness';
+assertEqual(ruler.get_int(thicknessKey), 100);
+for (const percent of [50, 93, 125, 150]) {
+    assertEqual(preferences.set_int(thicknessKey, percent), true);
+    assertEqual(ruler.get_int(thicknessKey), percent);
+    assertEqual(new Gio.Settings({settings_schema: schema}).get_int(thicknessKey), percent);
+}
+preferences.reset(thicknessKey);
+assertEqual(ruler.get_int(thicknessKey), 100);
 assertEqual(store.read(tomorrow), edited);
 print('Daycat preference tests passed');

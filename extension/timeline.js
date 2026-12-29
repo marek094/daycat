@@ -28,12 +28,13 @@ export function overlaps(event, start) {
 }
 
 // Bars and their kittens share the same center, including fractional lanes.
-export function intervalLane(index, count, height, unit, ticksAtTop) {
+export function intervalLane(index, count, height, unit, ticksAtTop, singleScale = 1) {
     const pitch = Math.min(6.5 * unit, (height * 0.38 + unit) / count);
-    const thickness = Math.max(1, pitch - Math.min(unit, pitch / 3));
-    const top = Math.round(height * 0.44) + index * pitch;
-    const y = ticksAtTop ? height - top - thickness : top;
-    return {y, thickness, center: y + thickness / 2};
+    const base = Math.max(1, pitch - Math.min(unit, pitch / 3));
+    const thickness = count === 1 ? base * singleScale : base;
+    const middle = Math.round(height * 0.44) + index * pitch + base / 2;
+    const center = ticksAtTop ? height - middle : middle;
+    return {y: center - thickness / 2, thickness, center};
 }
 
 // Hit the actual painted lane, including on mirrored or scaled panels. Give
@@ -106,22 +107,34 @@ export class TimeRange {
         return this.quarter(this.start + index * STEP);
     }
 
-    // Only clip for display. The agenda keeps the original event times.
-    lanes(events) {
-        const rows = [];
+    // Clip only for display. Give each connected group of overlapping events
+    // its own lane count so a busy period doesn't shrink the rest of the day.
+    layout(events) {
+        const placed = [];
+        const laneEnds = [];
+        let groupStart = 0;
+        let groupEnd = this.start;
+        const finishGroup = () => {
+            for (let i = groupStart; i < placed.length; i++)
+                placed[i].laneCount = laneEnds.length;
+            groupStart = placed.length;
+            laneEnds.length = 0;
+        };
         for (const event of [...events].sort((a, b) => a.start - b.start || a.end - b.end)) {
             const start = Math.max(this.start, event.start);
             const end = Math.min(this.end, event.end);
             if (start >= end)
                 continue;
-            let row = rows.find(items => items.at(-1).end <= start);
-            if (!row) {
-                row = [];
-                rows.push(row);
-            }
-            row.push({...event, start, end});
+            if (start >= groupEnd)
+                finishGroup();
+            groupEnd = Math.max(groupEnd, end);
+            const free = laneEnds.findIndex(until => until <= start);
+            const lane = free < 0 ? laneEnds.length : free;
+            laneEnds[lane] = end;
+            placed.push({...event, start, end, lane});
         }
-        return rows;
+        finishGroup();
+        return placed;
     }
 }
 

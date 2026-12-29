@@ -72,10 +72,13 @@ for (const range of [FULL_DAY, new TimeRange(9, 17), new TimeRange(23, 24), new 
 }
 equal(new TimeRange(20, 7).hours, [20]);
 equal(new TimeRange(9, 17).position(13, 0).progress, 0.5);
-equal(new TimeRange(9, 17).lanes([
+equal(new TimeRange(9, 17).layout([
     {start: 460, end: 540}, {start: 510, end: 555}, {start: 915, end: 1100},
     {start: 1020, end: 1200},
-]), [[{start: 540, end: 555}, {start: 915, end: 1020}]]);
+]), [
+    {start: 540, end: 555, lane: 0, laneCount: 1},
+    {start: 915, end: 1020, lane: 0, laneCount: 1},
+]);
 equal(time(0), '00:00');
 equal(time(1440), '24:00');
 equal(time(435), '07:15');
@@ -92,17 +95,48 @@ const events = [
 equal(overlaps(events[0], 420), false);
 equal(overlaps(events[0], 465), true);
 equal(overlaps(events[0], 480), false);
-equal(ruler.lanes(events), [
-    [{start: 420, end: 435, done: false}, events[0], {start: 1315, end: 1320, done: true}],
-    [events[2]],
+equal(ruler.layout(events), [
+    {start: 420, end: 435, done: false, lane: 0, laneCount: 1},
+    {...events[0], lane: 0, laneCount: 2},
+    {...events[2], lane: 1, laneCount: 2},
+    {start: 1315, end: 1320, done: true, lane: 0, laneCount: 1},
 ]);
-equal(ruler.lanes([]), []);
+equal(ruler.layout([]), []);
+equal(events[0].lane, undefined);
+
+// A chain of overlaps reuses lanes. A touching endpoint starts a fresh
+// group, even after three simultaneous events earlier on the ruler.
+const mixed = ruler.layout([
+    {start: 420, end: 480},
+    {start: 480, end: 540}, {start: 500, end: 570}, {start: 510, end: 525},
+    {start: 570, end: 600},
+    {start: 660, end: 700}, {start: 680, end: 720}, {start: 700, end: 730},
+    {start: 750, end: 780},
+]);
+equal(mixed.map(event => event.laneCount), [1, 3, 3, 3, 1, 2, 2, 2, 1]);
+equal(mixed.map(event => event.lane), [0, 0, 1, 2, 0, 0, 1, 0, 0]);
 
 // A kitten follows its own bar when lanes stack or the ticks flip.
 equal(intervalLane(0, 2, 32, 1, false).center, 16.75);
 equal(intervalLane(1, 2, 32, 1, false).center, 23.25);
 for (const unit of [1, 2]) {
     const height = 32 * unit;
+    for (const flip of [false, true]) {
+        for (const {lane, laneCount} of mixed) {
+            const original = intervalLane(lane, laneCount, height, unit, flip);
+            equal(original.thickness < 5.5 * unit, laneCount === 3);
+            for (const scale of [0.5, 0.87, 1, 1.23, 1.5]) {
+                const scaled = intervalLane(lane, laneCount, height, unit, flip, scale);
+                if (laneCount === 1) {
+                    equal(scaled.thickness, 5.5 * unit * scale);
+                    equal(scaled.center, original.center);
+                    equal(scaled.y, original.center - scaled.thickness / 2);
+                } else {
+                    equal(scaled, original);
+                }
+            }
+        }
+    }
     for (let i = 0; i < 3; i++) {
         const bottom = intervalLane(i, 3, height, unit, false);
         const top = intervalLane(i, 3, height, unit, true);
@@ -147,7 +181,7 @@ const meetings = ['a', 'g', 'm', 's'].map((id, i) => ({
 const colored = colorEvents(meetings);
 equal(new Set(colored.map(event => event.gradient)).size, meetings.length);
 equal(colorEvents(meetings), colored);
-equal(ruler.lanes(colored)[0][0].gradient, colored[0].gradient);
+equal(ruler.layout(colored)[0].gradient, colored[0].gradient);
 equal(meetings[0].gradient, undefined);
 equal(colorEvents(Array.from({length: 12}, (_, id) => ({
     id: String(id), start: 600, end: 620,
