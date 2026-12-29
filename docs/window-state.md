@@ -1,11 +1,14 @@
 # Daycat window recovery
 
+See [usage levels and switching rules](README.md) for what stays open when you change contexts.
+
 ## Restarting and signing in
 
 - **Same GNOME Shell** — `./restart.sh` resumes your context choice, window marks and windows waiting to reopen. Daycat only binds a mark to the same compositor window and process. A reload alone does not repeat the last context switch.
-- **Logout, reboot or power-off** — when GNOME confirms the exit, Daycat temporarily enters **No context**, saves the layout and lets GNOME close the windows. This keeps all marks. Closing a window yourself removes its marks for all active contexts and preserves the others.
+- **Logout, reboot or power-off** — when GNOME confirms the exit, Daycat temporarily enters **No context**, saves the layout and lets GNOME close the windows. This keeps all marks and skips the close prompt.
+- **App or window closed** — Daycat keeps saved marks when an app quits. Use **Undo** or **Reopen window** when available, or reactivate the context later. [Level 4 close choices](levels/level-4.md#before-a-window-closes) also let you cancel a pending close, remove specific marks or leave a context.
 - **New login** — Daycat remembers your choice even if no windows were marked. **No context** leaves marked windows closed. **Follow calendar** checks the current schedule. Any extra contexts pinned alongside the calendar stay pinned, even during gaps. WindowKeep reopens each matching window once. Old window IDs never bind to existing windows in the new session.
-- **Older sessions** — press **Super → 🐈 → Recover earlier session** and choose a timestamp to import additional windows. Daycat skips known IDs. If you have no marks or manual choice, it also imports the saved selection. **No context** keeps windows waiting. During a gap, explicit recovery can reopen windows recorded as live.
+- **Older sessions** — Daycat automatically resumes only the most recent session. Older snapshots stay on disk until you remove them.
 
 While Calendar loads, the ruler can show a preview for the same date and time zone. Daycat keeps one day of interval times, color indices and checkmarks in GNOME settings. Only events from Calendar can trigger automatic switching.
 
@@ -23,7 +26,7 @@ Daycat stores private JSON files under `$XDG_STATE_HOME/daycat/contexts/v1/` (no
 
 The files contain tags, window placement, app IDs, local paths and regular browser URLs, which can include sensitive query strings. Daycat omits window titles and commands. New folders use mode `0700` and files use `0600`. These files are **not encrypted**.
 
-To back up or remove history, select [Level 0 · Indicator only](../README.md#usage-levels) to pause saving, then copy or remove the relevant session folders. Older sessions remain until removed. WindowKeep’s manually saved layouts are separate.
+To back up or remove history, select [Level 0 · Indicator only](levels/level-0.md) to pause saving, then copy or remove the relevant session folders. Older sessions remain until removed. WindowKeep’s manually saved layouts are separate.
 
 If saving fails when you pause, Daycat keeps unsaved changes in memory until you resume or disable the extension. Resolve the save error before removing history.
 
@@ -42,8 +45,12 @@ Version 1 starts with this release. Earlier builds kept marks in memory and have
 | Change | Where to start | Rule to test |
 |---|---|---|
 | Tag parsing and selection | [contexts.js](../extension/contexts.js) | Hover and click use the same plan. A tag identifies windows, a marker identifies an occurrence. |
+| Context menus | [contextMenu.js](../extension/contextMenu.js) and [overview.js](../extension/overview.js) | Level 4 moves the selector left of Activities. Per-window controls stay beside **×** at Levels 1–4. |
 | Ruler input and placement | [ruler.js](../extension/ruler.js) and [timeline.js](../extension/timeline.js) | At Level 1, hover shows a label and clicks open the agenda. Clock ticks move only the time cat. |
 | Window switching | [switcher.js](../extension/switcher.js) | A gap leaves windows alone. **No context** closes eligible marked windows. Shared windows stay open. |
+| Close confirmation | [closeDialog.js](../extension/closeDialog.js) and [usage.js](../extension/usage.js) | Cancel keeps the original window alive. An app-initiated quit bypasses remembered choices. |
 | Saving and recovery | [contextState.js](../extension/contextState.js) and [contextStore.js](../extension/contextStore.js) | Round-trip the original fixture and preserve unsupported records. |
+
+The [switcher](../extension/switcher.js) waits for GNOME’s `unmanaged` signal before applying **Remove window**. Apps can cancel a save prompt without telling Daycat. If the window closes more than two seconds after the request, or the active contexts have changed, Daycat treats it as a separate close and preserves the marks by default.
 
 Run `make test` before a live reload. Run `make test-calendar` for calendar integration in a temporary profile.

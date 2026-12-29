@@ -205,7 +205,7 @@ export class WindowLayouts {
     _available(extension) {
         // WindowKeep aborts a dynamic workspace restore on Shell versions
         // without these two methods. Check before asking an app to close.
-        return windowKeepAvailable(extension) && extension.stateObj._settings &&
+        return windowKeepAvailable(extension) &&
             !this._cancel.is_cancelled() && (!this._mutter.get_boolean('dynamic-workspaces') ||
                 (typeof Main.wm.blockWorkspaceUpdates === 'function' &&
                  typeof Main.wm.unblockWorkspaceUpdates === 'function'));

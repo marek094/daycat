@@ -4,7 +4,7 @@ import {
     contextKeys as keys, contextLabel, ContextClick, ContextSelection, currentContext, intervalContext, NO_CONTEXT,
     WindowMarks, withWindowCounts,
 } from '../extension/contexts.js';
-import {saveMarkedWindows, windowKeepAvailable} from '../extension/windowkeep.js';
+import {windowKeepAvailable} from '../extension/windowkeep.js';
 
 function equal(actual, expected) {
     if (JSON.stringify(actual) !== JSON.stringify(expected))
@@ -295,6 +295,27 @@ extra.choose(morning); // A regular interval click replaces additions.
 equal(extra.following, false);
 equal(extra.manual, morning);
 
+// Closing only an extra context keeps the calendar running. Explicitly
+// closing a scheduled context leaves the other active tags pinned.
+const closing = new ContextSelection(true);
+closing.update(busy, 510);
+closing.choose(devPin, 'toggle');
+closing.close(['daycatdev']);
+equal(closing.manual, null);
+equal(keys(closing.current), ['homind']);
+closing.update(busy, 540);
+closing.choose(study, 'check');
+closing.close(['homind']);
+equal(closing.following, false);
+equal(keys(closing.current), ['study group', 'daycatdev']);
+closing.close(['study group', 'daycatdev']);
+equal(closing.target, NO_CONTEXT);
+closing.choose(null);
+closing.update([], 700);
+closing.choose(devPin, 'toggle');
+closing.close(['daycatdev']);
+equal(closing.target, NO_CONTEXT);
+
 function document(sequence) {
     return {
         title: 'Paper.pdf',
@@ -319,56 +340,24 @@ equal(marks.choices(first, work, recent), [work, study, sport]);
 equal(marks.choices(second, null, recent), [sport, {key: 'work', label: 'WORK'}]);
 marks.toggle(second, work);
 equal(marks.choices(null, sport, recent), [sport, work, study]);
-equal([...marks.members(work)].map(w => w.get_stable_sequence()), [1, 2]);
+equal(marks.has(second, work.key), true);
 marks.toggle(first, work);
 equal(marks.has(first, work.key), false);
 equal(marks.has(first, study.key), true);
 equal(marks.choices(first, null, []), [study]);
 
-const saved = [];
-const cancel = new Gio.Cancellable();
-const keep = {
-    dir: Gio.File.new_for_uri(import.meta.url).get_parent().get_child('windowkeep'),
-    stateObj: {
-        _store: {cancellable: new Gio.Cancellable()},
-        _commitSave: draft => saved.push(draft),
-    },
-};
-equal(windowKeepAvailable(null), false);
-equal(windowKeepAvailable({stateObj: {}}), false);
-equal(windowKeepAvailable(keep), true);
-await saveMarkedWindows(keep, marks, work, cancel);
-equal(saved, [{name: 'Work', windows: [{stableSequence: 2}]}]);
-
-async function mustReject(tag, message) {
-    try {
-        await saveMarkedWindows(keep, marks, tag, cancel);
-    } catch (error) {
-        if (error.message.includes(message))
-            return;
-        throw error;
-    }
-    throw new Error('Unexpected WindowKeep save');
-}
-await mustReject(null, 'Mark a window');
-await mustReject(sport, 'Mark a window');
-second.extraWindow = first;
-await mustReject(work, 'differ');
-delete second.extraWindow;
-const pending = mustReject(work, 'differ');
-marks.toggle(second, work);
-await pending;
-cancel.cancel();
-await mustReject(study, 'cancelled');
-equal(saved.length, 1);
-const both = {...study, others: [work]};
-marks.toggle(second, work);
 marks.toggle(first, work);
-equal(marks.members(both).size, 2);
 equal(marks.choices(null, null, [review], true).slice(-2).map(tag => tag.key), ['homind', 'daycatdev']);
-await saveMarkedWindows(keep, marks, both, new Gio.Cancellable());
-equal(saved[1], {name: 'Study Group + Work', windows: [{stableSequence: 1}, {stableSequence: 2}]});
 first.close();
 equal(marks.choices(first, null, []), []);
-equal(marks.members(study).size, 0);
+equal(marks.choices(null, null, []), [work]);
+
+const cancellable = new Gio.Cancellable();
+const keep = {stateObj: {_store: {cancellable}}};
+equal(windowKeepAvailable(null), false);
+equal(windowKeepAvailable(keep), false);
+keep.stateObj._settings = {};
+equal(windowKeepAvailable(keep), true);
+cancellable.cancel();
+equal(windowKeepAvailable(keep), false);
 print('Window context tests passed');

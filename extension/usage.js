@@ -1,5 +1,30 @@
+import GLib from 'gi://GLib';
+
+import {fingerprint} from './colors.js';
+
 // Each level includes the controls of the previous level.
 export const Level = Object.freeze({INDICATOR: 0, CONTEXTS: 1, CONTROLS: 2, MULTIPLE: 3, PANEL: 4});
+
+export function contextOptions(level) {
+    return {
+        controls: level >= Level.CONTROLS,
+        multiple: level >= Level.MULTIPLE,
+        panel: level >= Level.PANEL,
+    };
+}
+
+// Only remember explicit close requests intercepted before the window exits.
+export function closeChoice(settings, key) {
+    const choices = settings.get_value('window-close-choices').deepUnpack();
+    const action = choices[fingerprint(key)] ?? choices['*'];
+    return action === 'remove' || action === 'close' ? action : null;
+}
+
+export function rememberCloseChoice(settings, key, action) {
+    const choices = settings.get_value('window-close-choices').deepUnpack();
+    choices[key === null ? '*' : fingerprint(key)] = action;
+    settings.set_value('window-close-choices', new GLib.Variant('a{ss}', choices));
+}
 
 export function migrateUsageLevel(settings) {
     if (settings.get_boolean('usage-level-migrated'))

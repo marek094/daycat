@@ -117,6 +117,7 @@
 .daycat-context-toggle:hover, .daycat-context-more:hover,
 .daycat-context-toggle:focus, .daycat-context-more:focus { background-color: #505057; }
 .daycat-context-content { spacing: 6px; }
+.daycat-close-options { spacing: 10px; margin-top: 16px; }
 .daycat-context-emoji { font-family: "Noto Color Emoji"; font-weight: normal; }
 .daycat-context StIcon { icon-size: 15px; }
 .daycat-context-heading { padding: 5px 14px 0; font-weight: bold; }

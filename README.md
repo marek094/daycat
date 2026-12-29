@@ -6,15 +6,15 @@ A daily timeline for the GNOME Shell top bar.
 
 ## Usage levels
 
-**Shift-click** the ruler and open **⚙ Daycat preferences → Usage level**. Each level includes the previous one.
+**Shift-click** the ruler and open **⚙ Daycat preferences → Usage level**. [Compare the levels](docs/README.md) or select a guide below.
 
 | Level | What you can do |
 | --- | --- |
-| **0 · Indicator only** | See your day, open the agenda and track focus sessions. Window contexts are paused. |
-| **1 · Window contexts** | Group windows by [calendar tag](#window-contexts-guide). Follow your calendar or switch with **Super → 🐈**. Ruler clicks still open the agenda. |
-| **2 · Indicator controls** (default) | Click a tagged interval to pin its context. Click [either cat](#reading-the-cats) to resume the calendar. |
-| **3 · Multiple contexts** | Follow overlapping events, check [several contexts](#multiple-contexts) in the overview or **Ctrl-click** intervals to add kitties. |
-| **4 · Panel context menu** | Move the context selector beside Activities. Switch contexts and manage temporary changes directly from the panel. |
+| [**0 · Indicator only**](docs/levels/level-0.md) | See your day, open the agenda and track focus sessions. Window contexts are paused. |
+| [**1 · Window contexts**](docs/levels/level-1.md) | Group windows by [calendar tag](#window-contexts-guide). Follow your calendar or switch with **Super → 🐈**. Ruler clicks still open the agenda. |
+| [**2 · Indicator controls**](docs/levels/level-2.md) (default) | Click a tagged interval to pin its context. Click [either cat](#reading-the-cats) to resume the calendar. |
+| [**3 · Multiple contexts**](docs/levels/level-3.md) | Follow overlapping events, check [several contexts](#multiple-contexts) in the overview or **Ctrl-click** intervals to add kitties. |
+| [**4 · Panel context menu**](docs/levels/level-4.md) | Switch contexts just left of **Activities**. [Confirm before closing a marked window](#closing-windows-at-level-4). |
 
 ### Smart notifications
 
@@ -172,8 +172,8 @@ If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out 
 ### Try two contexts
 
 1. In GNOME Calendar, create `Research: Read paper` and `Teaching: Prepare class` as timed events today. Leave categories blank so Daycat uses the text before the colon. The first category takes priority if you set one. Tags ignore capitalization.
-2. Choose **Research** from **Super → 🐈** or the panel menu at Level 4. The overview takes on the tag’s color.
-3. Hover over a window and click **+ 🐈 Research** beside **×**. A checkmark means it belongs to Research. Click again to remove it, or use **▾** to share it with Teaching. The menu includes tags from the last 30 days.
+2. Open **🐈** and choose **Research**. At Levels 1–3, press **Super** to find the menu beside Search. At Level 4, look just left of **Activities** on the top bar. If Activities is hidden, look near the clock.
+3. In the **Super** overview, hover over a window and click **+ 🐈 Research** beside **×**. Click the checkmark to remove the mark or use **▾** to share the window with Teaching. The menu includes tags from the last 30 days. These controls are the same at Levels 1–4.
 
 | Choose a context | Mark a window or share it |
 | --- | --- |
@@ -201,13 +201,13 @@ The ruler controls below are available at **Levels 2–4**. At Level 1, use **Su
 
 ![The orange cat is outlined on hover. Clicking it will resume Teaching.](docs/contexts/resume.png)
 
-When you pin a tag from **Super → 🐈**, the ghost appears on the nearest matching interval visible today. If there’s no match or you choose **No context**, only the faded orange cat appears. Click it to resume the calendar.
+When you pin a tag from the **🐈** menu, the ghost appears on the nearest matching interval visible today. If there’s no match or you choose **No context**, only the faded orange cat appears. Click it to resume the calendar.
 
 **Shift-click** opens the agenda. Drag off a cat or interval before releasing to cancel a switch.
 
 ### How contexts work
 
-Daycat remembers your choice across restarts and logins. Use **Super → 🐈** or the Level 4 panel menu to change it.
+Daycat remembers your choice across restarts and logins. Open the **🐈** menu to change it.
 
 | Choice | What happens |
 | --- | --- |
@@ -221,24 +221,42 @@ Choose **Level 0** to pause switching and hide the controls. Daycat leaves windo
 
 ### Multiple contexts
 
-At **Levels 3 and 4**, the yellow cat follows **all** overlapping tagged events. You can also give one event several tags, as in `HomInd+DaycatDev: Review`. Leave its calendar category blank.
+At **Levels 3 and 4**, the orange cat follows **all** overlapping tagged events. You can also give one event several tags, as in `HomInd+DaycatDev: Review`. Leave its calendar category blank.
 
-Open the context menu to see all active tags. Check a tag to add it. Unchecking a scheduled tag switches to a manual selection of the remaining tags. Unchecking the last tag selects **No context**.
+Open the **🐈** menu to see all active tags. Check a tag to add it. Unchecking a scheduled tag switches to a manual selection of the remaining tags, or **No context** if none remain.
 
-![The overview menu following DaycatDev and HomInd together](docs/contexts/multiple.png)
+| Level 3 · Super overview | Level 4 · Top bar |
+| --- | --- |
+| ![The overview menu following DaycatDev and HomInd together](docs/contexts/multiple.png) | ![The menu left of Activities with Research and Teaching active](docs/contexts/panel.png) |
 
-**Ctrl-click** an interval to add a small kitty. Here, Writing and Planning stay open while the yellow cat follows the calendar. Click a kitty to remove that pin, or click the yellow cat to clear all pins. A regular interval click selects that event alone. A single manual context gets a full-size ghost and the yellow cat fades.
+**Ctrl-click** an interval to add a small kitty. Here, Writing and Planning stay open while the orange cat follows the calendar. Click a kitty to remove that pin, or click the orange cat to clear all pins. A regular interval click selects that event alone. A single manual context gets a full-size ghost and the orange cat fades.
 
-![Two small kitties on Writing and Planning while the yellow cat follows the current events](docs/contexts/kitties.png)
+![Two small kitties on Writing and Planning while the orange cat follows the current events](docs/contexts/kitties.png)
 
 Windows stay open if any active tag matches. The quick-add button beside **×** uses the most recently added tag, or the latest starting event when following the calendar without pins.
 
+### Closing windows at Level 4
+
+For a window marked in an active context, **×** in the Super overview and **Alt+F4** ask before closing. If several active contexts share the window, choose which ones to update.
+
+- **Don’t close** or **Esc** keeps the original window open with all its marks.
+- **Remove window** requests a normal close and removes the selected marks once the app closes.
+- **Close context** keeps the marks for your return. Windows shared with another active context stay open.
+
+| One active context | Shared window |
+| --- | --- |
+| ![Close a Research window or cancel](docs/contexts/close.png) | ![Choose Research, Teaching or both before closing](docs/contexts/close-shared.png) |
+
+For one active context, Daycat can remember your choice for that context or for all contexts. Use **Preferences → Remembered window close choices → Reset** to ask again.
+
+An app’s own **×** or **Quit** can close the window before Daycat gets a say. Daycat keeps its saved marks and ignores remembered choices in this case. Press **Esc** to leave it closed or choose **Reopen window** when available. The [Level 4 guide](docs/levels/level-4.md) covers shared windows, calendar changes and remembered choices.
+
 ### Saving and restoring windows
 
-- Closing a window yourself removes its marks for all active contexts. Other marks survive. Switching contexts, logging out and rebooting preserve marks.
+- At Levels 1–3, closing a marked window keeps its saved assignments. With WindowKeep, choose **Undo** to reopen it now or return to its context later. To forget a window, uncheck its tags before closing it. Daycat warns if it has no saved layout.
 - For a split view, tile two windows with **Super+←** and **Super+→**, adjust the divider and mark both. Daycat restores the workspace, position, size and split where possible. Ubuntu Tiling Assistant can reconnect compatible marked tiles on the same monitor and workspace.
 - If a restore is incomplete, expand the notification to retry missing windows. **Report issue…** opens a GitHub draft with the affected app names for you to review.
-- Daycat saves automatically. **Save marked windows** creates a separate WindowKeep layout for the active contexts. Use **Super → 🐈 → Recover earlier session** for older [local snapshots](docs/window-state.md), which can contain file paths and browser URLs.
+- Daycat automatically saves your context choice and marked windows in [local snapshots](docs/window-state.md). These can contain file paths and browser URLs.
 
 ### Help Daycat restore more apps
 

@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 
 import {colorEvents, createPalettes, PALETTES, tagGradient} from '../extension/colors.js';
 import {TaskStore} from '../extension/tasks.js';
-import {Level, migrateUsageLevel} from '../extension/usage.js';
+import {closeChoice, contextOptions, Level, migrateUsageLevel, rememberCloseChoice} from '../extension/usage.js';
 
 if (GLib.getenv('GSETTINGS_BACKEND') !== 'memory')
     throw new Error('Run task tests with GSETTINGS_BACKEND=memory');
@@ -117,16 +117,33 @@ const levelKey = schema.get_key('usage-level');
 for (const invalid of [-1, 5])
     assertEqual(levelKey.range_check(new GLib.Variant('i', invalid)), false);
 const action = preferences.create_action('usage-level');
-for (const level of [0, 3, 4, 1, 2]) {
+for (const [level, controls, multiple, panel] of [
+    [0, false, false, false],
+    [1, false, false, false],
+    [2, true, false, false],
+    [3, true, true, false],
+    [4, true, true, true],
+]) {
     action.activate(new GLib.Variant('i', level));
     assertEqual(ruler.get_int('usage-level'), level);
     assertEqual(new Gio.Settings({settings_schema: schema}).get_int('usage-level'), level);
+    assertEqual(contextOptions(level), {controls, multiple, panel});
 }
 assertEqual(preferences.get_boolean('smart-notifications'), false);
 assertEqual(preferences.get_boolean('notification-starts'), false);
 assertEqual(preferences.get_boolean('notification-focus'), true);
 assertEqual(preferences.get_int('notification-lead'), 2);
 assertEqual(preferences.get_int('notification-extension'), 10);
+assertEqual(closeChoice(ruler, 'research'), null);
+rememberCloseChoice(preferences, 'research', 'close');
+rememberCloseChoice(preferences, null, 'remove');
+assertEqual(closeChoice(ruler, 'research'), 'close');
+assertEqual(closeChoice(ruler, 'teaching'), 'remove');
+const remembered = ruler.get_value('window-close-choices').deepUnpack();
+assertEqual(Object.keys(remembered).every(key => key === '*' || /^[0-9a-f]{64}$/.test(key)), true);
+preferences.reset('window-close-choices');
+assertEqual(closeChoice(ruler, 'research'), null);
+
 // Old switches are read once, including combinations the new UI no longer offers.
 for (const [contexts, clicks, multiple, expected] of [
     [false, true, true, Level.INDICATOR],
@@ -142,9 +159,9 @@ for (const [contexts, clicks, multiple, expected] of [
     preferences.set_boolean('multiple-contexts', multiple);
     migrateUsageLevel(ruler);
     assertEqual(preferences.get_int('usage-level'), expected);
-    preferences.set_int('usage-level', 2);
+    preferences.set_int('usage-level', Level.PANEL);
     migrateUsageLevel(preferences);
-    assertEqual(ruler.get_int('usage-level'), 2);
+    assertEqual(ruler.get_int('usage-level'), Level.PANEL);
     preferences.reset('usage-level');
     migrateUsageLevel(ruler);
     assertEqual(preferences.get_user_value('usage-level'), null);

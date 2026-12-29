@@ -1,5 +1,4 @@
 import Clutter from 'gi://Clutter';
-import Gio from 'gi://Gio';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
@@ -12,7 +11,6 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {swatch, tagGradient} from './colors.js';
 import {contextKeys, contextLabel, NO_CONTEXT} from './contexts.js';
 import {column} from './widgets.js';
-import {WINDOWKEEP, saveMarkedWindows, windowKeepAvailable} from './windowkeep.js';
 
 const {CENTER} = Clutter.ActorAlign;
 export const color = (key, palette) => '#' + swatch(tagGradient(key, palette)).toString(16).padStart(6, '0');
@@ -35,7 +33,7 @@ function dot(tag, agenda) {
 
 // Render already known tags immediately. A response for a closed menu must
 // never replace a newer list or move keyboard focus away from an existing row.
-function tagList(menu, agenda, choices, makeRow) {
+function tagList(menu, agenda, marks, selection, window, makeRow) {
     const status = new St.Label({style_class: 'daycat-context-status'});
     const rows = column();
     const scroll = new St.ScrollView({
@@ -51,24 +49,26 @@ function tagList(menu, agenda, choices, makeRow) {
             return;
         rows.destroy_all_children();
         const seen = new Set();
-        const append = tags => {
-            for (const tag of tags) {
+        const append = events => {
+            const current = selection.current;
+            const active = new Set(contextKeys(current));
+            for (const tag of marks.choices(window, current, events, selection.multiple)) {
                 if (seen.has(tag.key))
                     continue;
                 seen.add(tag.key);
-                const row = makeRow(tag);
+                const row = makeRow(tag, active.has(tag.key));
                 row.add_style_class_name('daycat-context-choice');
                 row.connect('key-focus-in', () => ensureActorVisibleInScrollView(scroll, row));
                 rows.add_child(row);
             }
         };
-        append(choices([]));
+        append(window ? [] : agenda.events);
         scroll.vadjustment.value = 0;
         status.text = 'Loading calendar tags…';
         agenda.recentContexts(({contexts = [], partial, error}) => {
             if (!menu.isOpen || id !== request)
                 return;
-            append(choices(contexts));
+            append(contexts);
             status.text = error || partial ? 'Some calendars are unavailable' :
                 seen.size ? 'Last 30 days' : 'No tags in the last 30 days';
         });
@@ -88,11 +88,10 @@ function tagCheck(tag, agenda, checked, now = false) {
     return check;
 }
 
-export function contextMenu(button, window, current, marks, agenda, refresh, multiple) {
+export function contextMenu(button, window, selection, marks, agenda, refresh) {
     const menu = popup(button);
     menu.box.add_child(new St.Label({text: 'Window contexts', style_class: 'daycat-context-heading'}));
-    tagList(menu, agenda, recent => marks.choices(window, current, recent, multiple), tag => {
-        const now = contextKeys(current).includes(tag.key);
+    tagList(menu, agenda, marks, selection, window, (tag, now) => {
         const check = tagCheck(tag, agenda, marks.has(window, tag.key), now);
         check.connect('clicked', () => {
             marks.toggle(window, tag);
@@ -104,37 +103,6 @@ export function contextMenu(button, window, current, marks, agenda, refresh, mul
     // Release the pointer while Shell can still deliver leave events.
     window.connectObject('unmanaging', () => menu.close(), menu.actor);
     return menu;
-}
-
-// List dates only. Read the actual saved windows after an explicit choice.
-function recoveryMenu(menu, store, recover, cancel) {
-    const item = new PopupMenu.PopupSubMenuMenuItem('Recover earlier session', false);
-    menu.addMenuItem(item);
-    item.visible = false;
-    store.history().then(sessions => {
-        if (cancel.is_cancelled() || !sessions.length)
-            return;
-        item.visible = true;
-        for (const {name, date} of sessions) {
-            const label = date.to_local().format('Restore · %x %X');
-            item.menu.addAction(label, async () => {
-                menu.close();
-                if (!windowKeepAvailable(Main.extensionManager.lookup(WINDOWKEEP))) {
-                    Main.notify('Daycat window recovery', 'Enable WindowKeep to reopen saved windows.');
-                    return;
-                }
-                try {
-                    await recover(name);
-                } catch (error) {
-                    if (!cancel.is_cancelled())
-                        Main.notifyError('Daycat could not recover windows', error.message);
-                }
-            });
-        }
-    }).catch(() => {
-        if (!cancel.is_cancelled())
-            Main.notifyError('Daycat window recovery', 'Could not list earlier sessions.');
-    });
 }
 
 function attachPanelButton(button) {
@@ -196,10 +164,8 @@ function attachPanelButton(button) {
 }
 
 export class ContextPicker {
-    constructor(inPanel, selection, marks, agenda, select, store, recover) {
+    constructor(inPanel, selection, marks, agenda, select) {
         this._selection = selection;
-        this._marks = marks;
-        this._cancel = new Gio.Cancellable();
         const content = new St.BoxLayout({style_class: 'daycat-context-content'});
         content.add_child(new St.Label({text: '🐈', style_class: 'daycat-context-emoji', y_align: CENTER}));
         this._title = new St.Label({y_align: CENTER});
@@ -228,10 +194,8 @@ export class ContextPicker {
         this._actionItems = [];
         menu.addMenuItem(this._tools);
         this._checks = new Map();
-        const choices = recent => marks.choices(null, selection.current, [...agenda.events, ...recent], selection.multiple);
-        tagList(menu, agenda, choices, tag => {
+        tagList(menu, agenda, marks, selection, null, (tag, active) => {
             if (selection.multiple) {
-                const active = contextKeys(selection.current).includes(tag.key);
                 const check = tagCheck(tag, agenda, active);
                 this._checks.set(tag.key, check);
                 check.connect('clicked', () => select(tag, 'check'));
@@ -248,10 +212,6 @@ export class ContextPicker {
             row.connect('activate', () => choose(tag));
             return row;
         });
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        this._save = menu.addAction('Save marked windows', () => this._saveLayout(), 'document-save-symbolic');
-        if (store)
-            recoveryMenu(menu, store, recover, this._cancel);
         menu.connect('open-state-changed', (_menu, open) => {
             if (open)
                 this.update();
@@ -297,24 +257,23 @@ export class ContextPicker {
     }
 
     destroy() {
-        this._cancel.cancel();
         this.close();
         this._button.destroy();
         this._unpair?.();
     }
 
     update() {
-        const {current, manual, following} = this._selection;
-        this._title.text = contextLabel(this._selection.target) ?? 'Contexts';
-        this._calendar.visible = following && !!current;
-        this._button.accessible_name = `Daycat context, ${contextLabel(current) ?? 'none'}, ${following ? 'follow calendar' : 'manual'}`;
+        const {target, manual, following} = this._selection;
+        const label = contextLabel(target);
+        this._title.text = label ?? 'Contexts';
+        this._calendar.visible = following && !!target?.key;
+        this._button.accessible_name = `Daycat context, ${target?.key ? label : 'none'}, ${following ? 'follow calendar' : 'manual'}`;
         if (this._menu.isOpen) {
             this._follow.setOrnament(following ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
             this._none.setOrnament(manual === NO_CONTEXT ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
-            const active = new Set(contextKeys(current));
+            const active = new Set(contextKeys(target));
             for (const [key, check] of this._checks)
                 check.checked = active.has(key);
-            this._updateSave();
         }
     }
 
@@ -334,29 +293,5 @@ export class ContextPicker {
             if (actions[i])
                 item.label.text = actions[i].label;
         });
-    }
-
-    _updateSave() {
-        const count = this._marks.members(this._selection.current).size;
-        const available = windowKeepAvailable(Main.extensionManager.lookup(WINDOWKEEP));
-        this._save.label.text = available ? `Save marked windows (${count})` : 'Enable WindowKeep to save';
-        this._save.setSensitive(available && count > 0 && !this._saving);
-    }
-
-    async _saveLayout() {
-        if (this._saving)
-            return;
-        this._saving = true;
-        try {
-            await saveMarkedWindows(Main.extensionManager.lookup(WINDOWKEEP),
-                this._marks, this._selection.current, this._cancel);
-        } catch (error) {
-            if (!this._cancel.is_cancelled())
-                Main.notifyError('Daycat could not save the layout', error.message);
-        } finally {
-            this._saving = false;
-            if (!this._cancel.is_cancelled() && this._menu.isOpen)
-                this._updateSave();
-        }
     }
 }

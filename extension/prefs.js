@@ -126,7 +126,7 @@ function palettePicker(settings) {
     return picker.group;
 }
 
-function usageLevels(settings) {
+function usageLevels(settings, window) {
     const group = new Adw.PreferencesGroup({
         title: 'Usage level',
         description: 'Levels 1–4 can reopen marked windows with WindowKeep. Daycat saves file paths and browser tab URLs locally.',
@@ -139,7 +139,7 @@ function usageLevels(settings) {
         [Level.CONTEXTS, 'Window contexts', 'Follow the calendar and switch contexts in the Super overview.'],
         [Level.CONTROLS, 'Indicator controls', 'Click an interval to pin a context or the cat to resume the calendar.'],
         [Level.MULTIPLE, 'Multiple contexts', 'Use several contexts at once. Ctrl-click intervals to add or remove them.'],
-        [Level.PANEL, 'Panel context menu', 'Switch contexts and manage temporary extensions beside Activities.'],
+        [Level.PANEL, 'Panel context menu', 'Switch contexts beside Activities. Confirm before closing marked windows from the overview or with Alt+F4.'],
     ]) {
         const radio = new Gtk.CheckButton({
             action_target: new GLib.Variant('i', level),
@@ -152,6 +152,22 @@ function usageLevels(settings) {
         row.add_prefix(radio);
         group.add(row);
     }
+    const reset = new Gtk.Button({label: 'Reset', valign: Gtk.Align.CENTER});
+    const choices = new Adw.ActionRow({
+        title: 'Remembered window close choices',
+        subtitle: 'Ask again for all contexts at Level 4.',
+        activatable_widget: reset,
+    });
+    choices.add_suffix(reset);
+    group.add(choices);
+    const sync = () => choices.visible = settings.get_value('window-close-choices').n_children() > 0;
+    const id = settings.connect('changed::window-close-choices', sync);
+    window.connect('close-request', () => {
+        settings.disconnect(id);
+        return false;
+    });
+    reset.connect('clicked', () => settings.reset('window-close-choices'));
+    sync();
     return group;
 }
 
@@ -197,7 +213,7 @@ export default class DaycatPreferences extends ExtensionPreferences {
         const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
         migrateUsageLevel(settings);
         const page = new Adw.PreferencesPage({title: 'Ruler'});
-        page.add(usageLevels(settings));
+        page.add(usageLevels(settings, window));
         page.add(notificationSettings(settings, window));
         const group = new Adw.PreferencesGroup();
         group.add(hoursRow(settings, window));

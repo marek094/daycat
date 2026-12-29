@@ -49,3 +49,20 @@ export function showRestoreNotice(context, {total, appIds, missing, retry}) {
     source.addNotification(notice);
     return notice;
 }
+
+// A close outside Daycat may have come from the app itself. Never treat it
+// as an instruction to forget a mark, even if a close preference used to.
+export function showClosedNotice({appId, labels, reopen}) {
+    const source = MessageTray.getSystemSource();
+    const context = labels.join(', ');
+    const notice = new MessageTray.Notification({
+        source, title: appId ? `${applicationName(appId)} window closed` : 'Marked window closed',
+        body: appId ? `Saved for ${context}.` : `No saved layout for ${context}. Daycat can’t reopen this window.`,
+        iconName: appId ? 'window-close-symbolic' : 'dialog-warning-symbolic',
+        isTransient: true,
+    });
+    if (reopen)
+        notice.addAction('Undo', reopen);
+    source.addNotification(notice);
+    return notice;
+}

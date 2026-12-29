@@ -54,7 +54,12 @@
       <range min="0" max="4"/>
       <default>2</default>
       <summary>Usage level</summary>
-      <description>0 shows the indicator, 1 adds window contexts, 2 adds ruler controls, 3 allows multiple contexts and 4 moves the selector to the panel.</description>
+      <description>0 shows the indicator, 1 adds window contexts, 2 adds indicator controls, 3 supports multiple active contexts, and 4 adds the panel selector and close confirmation.</description>
+    </key>
+    <key name="window-close-choices" type="a{ss}">
+      <default>{}</default>
+      <summary>Remember how to handle a Shell close request at Level 4</summary>
+      <description>Maps a context fingerprint or * for all contexts to remove or close. An empty dictionary asks every time.</description>
     </key>
     <key name="smart-notifications" type="b">
       <default>false</default>

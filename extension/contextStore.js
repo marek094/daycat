@@ -71,10 +71,10 @@ export class ContextStore {
 
         // Only inherit the immediately preceding session. An empty save can
         // mean the user deliberately removed the last mark.
-        const [last] = await this.history();
+        const last = await this._previousSession();
         if (!last)
             return null;
-        const saved = await this.previous(last.name);
+        const {snapshot: saved} = await latest(last, true);
         if (!saved || saved.deferred.length)
             this._report('Some earlier windows could not be read. The original session was kept.');
         if (!saved)
@@ -95,19 +95,18 @@ export class ContextStore {
         };
     }
 
-    async history() {
-        const sessions = (await listFiles(this._root, ATTRIBUTES)).filter(info =>
-            info.get_file_type() === Gio.FileType.DIRECTORY && info.get_name() !== this._session &&
-            /^[a-f0-9]+-[0-9.]+$/.test(info.get_name()));
-        return sessions.map(info => ({name: info.get_name(), date: info.get_modification_date_time()}))
-            .sort((a, b) => b.date.compare(a.date));
-    }
-
-    async previous(name) {
-        if (name === this._session || !/^[a-f0-9]+-[0-9.]+$/.test(name))
-            throw new Error('Invalid previous session');
-        const {snapshot} = await latest(this._root.get_child(name), true);
-        return snapshot;
+    async _previousSession() {
+        let last = null;
+        for (const info of await listFiles(this._root, ATTRIBUTES)) {
+            const name = info.get_name();
+            if (info.get_file_type() !== Gio.FileType.DIRECTORY || name === this._session ||
+                !/^[a-f0-9]+-[0-9.]+$/.test(name))
+                continue;
+            const date = info.get_modification_date_time();
+            if (!last || date.compare(last.date) > 0)
+                last = {name, date};
+        }
+        return last && this._root.get_child(last.name);
     }
 
     schedule(snapshot) {

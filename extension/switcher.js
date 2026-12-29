@@ -5,12 +5,17 @@ import {contextKeys} from './contexts.js';
 // Apps don't report "Cancel" on a close dialog. Only treat a disappearance
 // immediately after our request as a close racing a quick return.
 const CLOSE_GRACE = 2 * GLib.USEC_PER_SEC;
-const closeRequested = record => record.closeUntil > GLib.get_monotonic_time();
+const closeRequested = record => !!record.closeUntil && record.closeUntil > GLib.get_monotonic_time();
 
 // null leaves windows alone during a calendar gap. An empty list puts away
 // all marked windows. Only membership matters for switching, not tag order.
 const targetKeys = target => target ? contextKeys(target) : null;
-const belongs = (record, keys) => keys?.some(key => record.tags.has(key));
+const belongs = (record, keys) => keys?.some(key => record.tags.has(key)) ?? false;
+const activeTags = (record, keys) => (keys ?? [])
+    .filter(key => record.tags.has(key)).map(key => ({key, label: record.tags.get(key)}));
+// A manual close of a shared window shouldn't immediately relaunch it
+// just because one of its other contexts is still active.
+const shouldReopen = (record, keys) => keys?.some(key => record.tags.has(key) && !record.closedIn?.includes(key));
 const sameKeys = (a, b) => a === b || (a && b && a.length === b.length && a.every(key => b.includes(key)));
 
 // One logical ID follows a window through close/reopen and context changes.
@@ -40,8 +45,8 @@ export class WindowSwitcher {
     preview(target) {
         const counts = {close: 0, reopen: 0};
         const keys = targetKeys(target);
-        if (!target || this._ending || this.empty || this._backend.ready === false ||
-            (sameKeys(keys, this._keys) && !this._waiting))
+        if (!target || this._ending || this.empty || (sameKeys(keys, this._keys) && !this._waiting) ||
+            this._backend.ready === false)
             return counts;
         for (const [window, record] of this._live) {
             if (!record.away && !belongs(record, keys) && record.profile &&
@@ -49,7 +54,7 @@ export class WindowSwitcher {
                 counts.close++;
         }
         for (const record of this._missing) {
-            if (!record.queued && belongs(record, keys))
+            if (!record.queued && shouldReopen(record, keys))
                 counts.reopen++;
         }
         return counts;
@@ -94,32 +99,6 @@ export class WindowSwitcher {
                 this._park(saved);
             }
         }
-    }
-
-    // Older sessions never supply live window identities. Only create new
-    // windows for the active context, keeping the others for a later switch.
-    recover({live, missing}, target) {
-        const known = new Set([...this._live.values(), ...this._missing].map(r => r.id));
-        this._keys = targetKeys(target);
-        const incoming = [];
-        let count = 0;
-        const add = (record, wasOpen) => {
-            if (!record.profile || known.has(record.id))
-                return;
-            known.add(record.id);
-            for (const saved of this._park(record)) {
-                if (target ? belongs(saved, this._keys) : wasOpen)
-                    incoming.push(saved);
-                count++;
-            }
-        };
-        for (const record of live.values())
-            add(record, true);
-        for (const record of missing)
-            add(record, false);
-        this._restore(incoming, !target);
-        this._save();
-        return count;
     }
 
     changed(window, tags) {
@@ -174,6 +153,31 @@ export class WindowSwitcher {
         }
     }
 
+    canAskBeforeClose(window) {
+        const record = this._live.get(window);
+        return !!record && !this._ending && belongs(record, this._keys) && !closeRequested(record);
+    }
+
+    // Shell can defer its close request. Only remove the chosen marks if
+    // the app actually accepts it. A native save prompt may cancel the close.
+    requestClose(window, proceed) {
+        if (!this.onManualClose || !this.canAskBeforeClose(window))
+            return proceed();
+
+        const record = this._live.get(window);
+        const generation = this._generation;
+        this.onManualClose({
+            window,
+            tags: activeTags(record, this._keys),
+            remove: keys => {
+                if (this._live.get(window) !== record || this._generation !== generation)
+                    return;
+                record.removal = {keys, generation, until: GLib.get_monotonic_time() + CLOSE_GRACE};
+                proceed();
+            },
+        });
+    }
+
     closed(window) {
         const record = this._live.get(window);
         if (!record)
@@ -181,17 +185,63 @@ export class WindowSwitcher {
         record.unwatch?.();
         this._live.delete(window);
         const requested = closeRequested(record);
-        if (!requested && !this._ending) {
-            for (const key of this._keys ?? [])
+        const removal = record.removal;
+        const confirmed = !requested && !this._ending && removal?.generation === this._generation &&
+            removal.until > GLib.get_monotonic_time() && belongs(record, this._keys);
+        if (confirmed) {
+            for (const key of removal.keys)
                 record.tags.delete(key);
         }
+        // An app quitting on its own must never silently remove marks. Save
+        // before asking, so a change of context or logout is safe too.
+        const missing = record.profile && record.tags.size ? this._park(record) : [];
         this._save();
-        if (!record.profile || !record.tags.size)
+        if (this._ending)
             return;
-        const missing = this._park(record);
-        // An app may finish closing after the user has already switched back.
-        if (!this._ending && requested && belongs(record, this._keys))
-            this._restore(missing);
+        if (requested) {
+            // A requested close may finish after a quick switch back.
+            if (belongs(record, this._keys))
+                this._restore(missing);
+            return;
+        }
+
+        const tags = activeTags(record, this._keys);
+        const closedIn = tags.map(tag => tag.key);
+        for (const saved of missing)
+            saved.closedIn = closedIn;
+        if (!confirmed && (tags.length || !missing.length))
+            this._offerRecovery(record, missing, tags);
+    }
+
+    _offerRecovery(record, missing, tags) {
+        // The notice names every saved mark. The dialog only offers active ones.
+        const generation = this._generation;
+        const current = () => generation === this._generation && !this._ending;
+        this.onManualClose?.({
+            tags,
+            labels: [...record.tags.values()],
+            appId: record.profile?.windows[0].appId,
+            remove: keys => {
+                if (!current())
+                    return;
+                for (const saved of missing) {
+                    if (!this._missing.has(saved))
+                        continue;
+                    for (const key of keys)
+                        saved.tags.delete(key);
+                    if (!saved.tags.size)
+                        this._missing.delete(saved);
+                }
+                this._save();
+            },
+            reopen: missing.length && this._backend.ready !== false ? () => {
+                if (!current() || this._backend.ready === false)
+                    return;
+                for (const saved of missing)
+                    delete saved.closedIn;
+                this._restore(missing);
+            } : null,
+        });
     }
 
     _park(record) {
@@ -234,11 +284,18 @@ export class WindowSwitcher {
         this._waiting = !ending && !!keys && this._backend.ready === false;
         this._generation++;
         this._save();
+        // A gap ends the previous activation too, even though no windows
+        // move until the next event.
+        const incoming = [];
+        for (const record of this._missing) {
+            if (record.closedIn)
+                record.closedIn = record.closedIn.filter(key => keys?.includes(key));
+            if (shouldReopen(record, keys))
+                incoming.push(record);
+        }
         // GNOME handles exit itself, including unsaved-document prompts.
         if (ending || !keys || this._waiting)
             return;
-
-        const incoming = [...this._missing].filter(record => belongs(record, keys));
         for (const [window, record] of this._live) {
             if (belongs(record, keys)) {
                 // A declined close stays live. Don't send another request
@@ -300,12 +357,12 @@ export class WindowSwitcher {
 
     // Collect one result per requested window, including serialized launches
     // of the same app. A later switch invalidates both the notice and its retry.
-    async _restore(records, recoverInGap = false) {
+    async _restore(records) {
         if (!records.length)
             return;
         const generation = this._generation;
         const current = () => generation === this._generation && !this._ending && this._backend.ready !== false;
-        const results = await Promise.all(records.map(record => this._queueOpen(record, recoverInGap)));
+        const results = await Promise.all(records.map(record => this._queueOpen(record)));
         const failed = results.filter(result => result?.error);
         if (!failed.length || !current())
             return;
@@ -318,12 +375,12 @@ export class WindowSwitcher {
             missing: missing.length,
             retry: () => {
                 if (current())
-                    this._restore(missing.filter(record => this._missing.has(record) && !record.queued), recoverInGap);
+                    this._restore(missing.filter(record => this._missing.has(record) && !record.queued));
             },
         });
     }
 
-    _queueOpen(record, recoverInGap) {
+    _queueOpen(record) {
         // Only one outstanding launch per app can claim a newly mapped window.
         if (record.queued)
             return record.queued;
@@ -331,8 +388,7 @@ export class WindowSwitcher {
         const previous = this._launches.get(appId) ?? Promise.resolve();
         let opened;
         const job = previous.then(async () => {
-            const wanted = belongs(record, this._keys) || (recoverInGap && !this._keys);
-            if (this._ending || !this._missing.has(record) || !wanted)
+            if (this._ending || !this._missing.has(record) || !belongs(record, this._keys))
                 return;
             const state = await this._backend.reopen(record.profile, window => {
                 if (!this._missing.has(record) || !this._bind(window, record.tags))
@@ -343,6 +399,9 @@ export class WindowSwitcher {
                 this._track(window, record);
                 this._save();
                 opened = window;
+                // Focus may already have moved to this window. Refresh its
+                // close shortcut only once the assignments are live.
+                this.onRestored?.(window);
                 return true;
             });
             if (state === 'cancelled')

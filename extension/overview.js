@@ -6,10 +6,11 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {WindowPreview} from 'resource:///org/gnome/shell/ui/windowPreview.js';
 
 import {paintGradient, tagGradient} from './colors.js';
+import {CloseDialogs} from './closeDialog.js';
 import {color, contextMenu, ContextPicker} from './contextMenu.js';
 import {contextLabel, contextTags, ContextSelection, WindowMarks, withWindowCounts} from './contexts.js';
 import {ContextStore} from './contextStore.js';
-import {showRestoreNotice} from './restoreNotice.js';
+import {showClosedNotice, showRestoreNotice} from './restoreNotice.js';
 import {watchSessionEnd} from './sessionEnd.js';
 import {WindowSwitcher} from './switcher.js';
 import {discoverWindowKeep, WINDOWKEEP} from './windowkeep.js';
@@ -81,6 +82,8 @@ export async function loadContexts() {
 }
 
 export class WindowContexts {
+    _panelMode = false;
+
     constructor(agenda, paused, dir, store, ruler, multiple) {
         // Give context-only signal connections their own lifetime. Turning
         // contexts off must leave the panel button and its calendar intact.
@@ -90,18 +93,19 @@ export class WindowContexts {
         this._store = store;
         this._deferred = paused?.deferred ?? [];
         this._selection = new ContextSelection(multiple, paused?.manual);
-        this._switcher = new WindowSwitcher(new WindowLayouts(dir), (window, tags) => {
-            if (!this._marks.bind(window, tags))
-                return false;
-            // A preview can already exist when the application finishes mapping.
-            for (const [preview, badge] of this._badges) {
-                if (preview.metaWindow === window)
-                    badge._daycatRefresh();
-            }
-            this._picker?.update();
-            return true;
-        }, (error, restore) => this._report(error, restore), () => this._save());
+        this._switcher = new WindowSwitcher(new WindowLayouts(dir), (window, tags) => this._marks.bind(window, tags),
+            (error, restore) => this._report(error, restore), () => this._save());
         this._marks = new WindowMarks(owner, this._switcher);
+        this._switcher.onRestored = window => this._refreshWindow(window);
+        this._switcher.onManualClose = request => {
+            if (this._closeDialogs && request.tags.length) {
+                this._closeDialogs.enqueue(request);
+                return;
+            }
+            this._closedNotice?.destroy();
+            this._closedNotice = showClosedNotice(request);
+            this._closedNotice.connect('destroy', () => this._closedNotice = null);
+        };
         this._badges = new Map();
         this._tints = [];
         this._containers = new WeakSet();
@@ -155,24 +159,11 @@ export class WindowContexts {
         this._restoreNotice.connect('destroy', () => this._restoreNotice = null);
     }
 
-    async _recover(name) {
-        const saved = await this._store.previous(name);
-        if (!this._owner || this._selection.ending)
-            return;
-        if (!saved)
-            throw new Error('No readable checkpoint. The original files were kept.');
-        if (this._switcher.empty && !this._selection.manual)
-            this._selection.restore(saved.manual);
-        const count = this._switcher.recover(saved.windows, this._selection.target);
-        this._applyContext();
-        const skipped = saved.deferred.length ? ' Unsupported records remain in the original session.' : '';
-        Main.notify('Daycat window recovery',
-            `Added ${count} windows. Inactive contexts reopen when selected.${skipped}`);
-    }
-
     destroy() {
-        this._picker?.destroy();
+        this._closeDialogs?.destroy();
         this._restoreNotice?.destroy();
+        this._closedNotice?.destroy();
+        this._picker?.destroy();
         this._stopWatching();
         // Keep a temporary copy only if Level 0 cannot rely on disk.
         const unsaved = this._store?.flush() ? null : {...this.snapshot(), inherited: true};
@@ -226,21 +217,28 @@ export class WindowContexts {
         this._picker?.setActions(actions);
     }
 
-    setPanelMode(panel) {
-        if (this._panelMode === panel)
-            return;
-        this._panelMode = panel;
-        this._picker?.destroy();
-        this._picker = null;
-        this._sync();
-    }
-
     setMultiple(multiple) {
         this._selection.multiple = multiple;
         this._selection.restore(this._selection.manual);
         this._picker?.close();
         this._gradient = null;
         this._save();
+    }
+
+    setPanelMode(panel, settings) {
+        if (this._panelMode === panel)
+            return;
+        // Keep the global selector in the panel and per-window controls in Super.
+        this._panelMode = panel;
+        this._closeDialogs?.destroy();
+        this._closeDialogs = panel ? new CloseDialogs(settings, this._switcher, keys => {
+            this._selection.close(keys);
+            this._save();
+            this._applyContext();
+        }) : null;
+        this._picker?.destroy();
+        this._picker = null;
+        this._sync();
     }
 
     get resumeLabel() {
@@ -274,13 +272,17 @@ export class WindowContexts {
         this._switcher.switchTo(this._selection.target, this._selection.ending);
         this._ruler.setPin(this._selection.temporary?.hidePin ? null : this._selection.pin);
         this._picker?.update();
+        this._closeDialogs?.syncShortcut();
         this.onChange?.();
         const context = this._selection.current;
         const tags = contextTags(context);
         const old = contextTags(this._context);
         const changed = tags.length !== old.length || tags.some((tag, i) => tag.label !== old[i].label);
-        if (changed)
+        if (changed) {
+            this._closeDialogs?.cancel();
+            this._closedNotice?.destroy();
             this._restoreNotice?.destroy();
+        }
         const gradient = tags.flatMap(tag => tagGradient(tag.key, this._agenda.palette));
         if (!changed && this._palette === this._agenda.palette &&
             this._gradient?.every((color, i) => color === gradient[i]))
@@ -304,10 +306,19 @@ export class WindowContexts {
             badge.destroy();
     }
 
+    _refreshWindow(window) {
+        for (const [preview, badge] of this._badges) {
+            if (preview.metaWindow === window)
+                badge._daycatRefresh();
+        }
+        if (window === global.display.focus_window)
+            this._closeDialogs?.syncShortcut();
+    }
+
     _sync() {
         if (!this._picker && (this._panelMode || Main.overview.visible)) {
             this._picker = new ContextPicker(this._panelMode, this._selection, this._marks, this._agenda,
-                (tag, action) => this.choose(tag, action), this._store, name => this._recover(name));
+                (tag, action) => this.choose(tag, action));
             this._picker.setActions(this._actions ?? []);
         }
         if (!Main.overview.visible)
@@ -380,10 +391,11 @@ export class WindowContexts {
         };
         main.connect('clicked', () => {
             this._marks.toggle(window, current);
-            refresh();
+            this._refreshWindow(window);
         });
         more.connect('clicked', () => {
-            menu ??= contextMenu(more, window, current, this._marks, this._agenda, refresh, this.multiple);
+            menu ??= contextMenu(more, window, this._selection, this._marks, this._agenda,
+                () => this._refreshWindow(window));
             menu.toggle();
         });
         badge.connect('destroy', () => {

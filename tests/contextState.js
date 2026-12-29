@@ -218,11 +218,10 @@ try {
     check(new TextDecoder().decode(file(2).load_contents(null)[1]) === 'damaged', 'Keep original damaged data');
     const fresh = store(other);
     check(!await fresh.load(), 'Reading a new session directory alone never binds old windows');
-    const history = await fresh.history();
-    check(history.length === 1 && history[0].name === session && history[0].date, 'Explicit recovery list');
-    check((await fresh.previous(session)).manual.key === 'work', 'Read earlier login on request');
+    // A newer unrelated folder must not hide the previous Shell session.
+    dir.get_parent().get_child('backups').make_directory(null);
     const inherited = await fresh.startup();
-    check(inherited.windows.missing.length === partial.windows.missing.length &&
+    check(inherited.manual.key === 'work' && inherited.windows.missing.length === partial.windows.missing.length &&
         !inherited.windows.live.size, 'Skip incompatible records at login and preserve the original');
 
     // Keep an unreadable original even after more than two later commits.

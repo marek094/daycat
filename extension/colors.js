@@ -131,7 +131,7 @@ export function eventTag(event) {
     return eventTagLabel(event).toLowerCase();
 }
 
-function fingerprint(key) {
+export function fingerprint(key) {
     return GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256, key, -1);
 }
 

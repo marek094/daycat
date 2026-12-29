@@ -35,7 +35,14 @@ check(selection.target.key === b.key, 'Follow the latest event');
 selection.update([], 90);
 check(selection.target === null, 'A calendar gap is distinct from No context');
 
+// ContextStore.startup drops the last Shell's live identities and applied
+// target. Its on-disk conversion is covered by contextState.js.
+function inherited({live, missing}) {
+    return {target: null, live: new Map(), missing: [...live.values(), ...missing]};
+}
+
 function fixture() {
+    const windows = [];
     const closes = [], opens = [], errors = [], reports = [];
     const backend = {
         async capture(window) {
@@ -74,12 +81,14 @@ function fixture() {
                 this.closed = onClose;
             },
         };
+        windows.push(window);
         for (const tag of tags)
             marks.toggle(window, tag);
         return window;
     }
     switcher.switchTo(a);
-    return {backend, switcher, marks, makeWindow, closes, opens, errors, reports};
+    const count = tag => windows.filter(window => marks.has(window, tag.key)).length;
+    return {backend, switcher, marks, count, makeWindow, closes, opens, errors, reports};
 }
 
 {
@@ -109,7 +118,7 @@ function fixture() {
 }
 
 {
-    const {backend, switcher, marks, makeWindow, closes, opens, errors} = fixture();
+    const {backend, switcher, marks, count, makeWindow, closes, opens, errors} = fixture();
     const shared = makeWindow(a, b);
     const outgoing = makeWindow(a, c);
     const unmarked = makeWindow(a);
@@ -125,7 +134,7 @@ function fixture() {
     switcher.switchTo(b);
     await flush();
     check(closes.length === 1 && closes[0] === outgoing, 'Close only eligible marked windows');
-    check(marks.members(b).has(shared) && marks.members(b).has(incoming), 'Keep all incoming windows');
+    check(marks.has(shared, b.key) && marks.has(incoming, b.key), 'Keep all incoming windows');
     check(marks.choices(null, b, []).some(tag => tag.key === c.key), 'Keep missing tags selectable');
     const preview = (target, close, reopen) => {
         const counts = switcher.preview(target);
@@ -153,16 +162,170 @@ function fixture() {
     check(marks.has(opens[0], a.key) && marks.has(opens[0], c.key), 'Rebind all tags');
     switcher.switchTo(NO_CONTEXT);
     await flush();
-    check(!marks.members(b).size && marks.members(a).has(unsafe), 'No context keeps unsafe windows');
+    check(!count(b) && marks.has(unsafe, a.key), 'No context keeps unsafe windows');
     switcher.switchTo(a);
     switcher.switchTo(a);
     await flush();
-    check(opens.length === 3 && marks.members(a).size === 3, 'Exactly one replacement per missing window');
+    check(opens.length === 3 && count(a) === 3, 'Exactly one replacement per missing window');
     check(!closes.includes(unmarked) && !closes.includes(unsafe) && !errors.length, 'Untouched windows');
 }
 
 {
-    const {switcher, marks, makeWindow, closes, opens} = fixture();
+    const {switcher, makeWindow, marks, closes} = fixture();
+    const requests = [];
+    switcher.onManualClose = request => requests.push(request);
+    switcher.switchTo(ab);
+    const free = makeWindow();
+    const shared = makeWindow(a, b, c);
+    await flush();
+    switcher.requestClose(free, () => closes.push(free));
+    check(closes[0] === free && !requests.length, 'Unmarked windows close normally');
+    const close = () => switcher.requestClose(shared, () => closes.push(shared));
+    close();
+    check(requests[0].window === shared && requests[0].tags.map(tag => tag.key).join() === 'work,study',
+        'Ask before closing and offer only the active assignments');
+    check(closes.length === 1 && marks.has(shared, a.key), 'Dismissing the question leaves the window intact');
+    close();
+    requests[1].remove([a.key]);
+    check(closes[1] === shared && marks.has(shared, a.key), 'Wait for the app to accept the close');
+    shared.closed();
+    const {missing} = switcher.snapshot();
+    check(requests.length === 2 && missing.length === 1 && !missing[0].tags.has(a.key) &&
+        missing[0].tags.has(b.key) && missing[0].tags.has(c.key),
+        'Remove only the chosen mark once, retaining other active and inactive assignments');
+}
+{
+    const {backend, switcher, makeWindow, closes, opens} = fixture();
+    const requests = [];
+    switcher.onManualClose = request => requests.push(request);
+    const window = makeWindow(a);
+    await flush();
+    switcher.requestClose(window, () => closes.push(window));
+    // Like a Shell close, a context switch also goes through Meta.Window.delete.
+    const close = backend.close;
+    backend.close = win => switcher.requestClose(win, () => close(win));
+    switcher.switchTo(NO_CONTEXT);
+    await flush();
+    requests[0].remove([a.key]);
+    check(requests.length === 1 && closes.length === 1, 'No recursive prompt or stale close on context exit');
+    let restored;
+    switcher.onRestored = win => {
+        if (switcher.canAskBeforeClose(win))
+            restored = win;
+    };
+    switcher.switchTo(a);
+    await flush();
+    check(opens.length === 1 && restored === opens[0],
+        'The close shortcut sees the restored assignment even without a new focus change');
+}
+{
+    const {switcher, makeWindow, marks, opens} = fixture();
+    const requests = [];
+    switcher.onManualClose = request => requests.push(request);
+    switcher.switchTo(ab);
+    const first = makeWindow(a, b, c);
+    const second = makeWindow(a);
+    await flush();
+    const id = switcher.snapshot().live.get(first.get_stable_sequence()).id;
+    first.closed();
+    second.closed();
+    requests[0].reopen();
+    await flush();
+    const state = switcher.snapshot();
+    check(opens.length === 1 && state.missing.length === 1 &&
+        state.live.get(opens[0].get_stable_sequence()).id === id &&
+        [a, b, c].every(tag => marks.has(opens[0], tag.key)),
+        'Undo only the requested close, preserving its ID and all marks');
+    switcher.switchTo(NO_CONTEXT);
+    requests[1].reopen();
+    await flush();
+    check(opens.length === 1, 'A stale undo cannot reopen a window after switching away');
+}
+{
+    const {switcher, makeWindow, marks, closes, opens} = fixture();
+    const requests = [];
+    switcher.onManualClose = request => requests.push(request);
+    const first = makeWindow(a);
+    const second = makeWindow(a);
+    const free = makeWindow(a);
+    marks.toggle(free, a);
+    await flush();
+    const firstId = switcher.snapshot().live.get(first.get_stable_sequence()).id;
+    free.closed();
+    first.closed();
+    check(requests.length === 1 && requests[0].tags[0].key === a.key &&
+        switcher.snapshot().missing[0].tags.has(a.key), 'Keep the state until a manual close is answered');
+    const selection = new ContextSelection(true, a);
+    selection.close(requests[0].tags.map(tag => tag.key));
+    switcher.switchTo(selection.target);
+    await flush();
+    check(requests.length === 1 && closes.length === 1 && closes[0] === second,
+        'Closing a context never prompts for its other windows');
+    switcher.switchTo(a);
+    await flush();
+    check(opens.length === 2 && opens.every(win => marks.has(win, a.key)) &&
+        [...switcher.snapshot().live.values()].some(record => record.id === firstId),
+        'Close context brings back the original manually closed window with its mark');
+    switcher.switchTo(NO_CONTEXT, true);
+    opens[0].closed();
+    check(requests.length === 1 && switcher.snapshot().missing.length === 1, 'No prompt during shutdown');
+}
+{
+    const {switcher, makeWindow, marks, count, opens, closes} = fixture();
+    const requests = [];
+    switcher.onManualClose = request => requests.push(request);
+    switcher.switchTo(ab);
+    const shared = makeWindow(a, b, c);
+    const keep = makeWindow(b);
+    const leave = makeWindow(a);
+    await flush();
+    shared.closed();
+    check(requests[0].tags.map(tag => tag.key).join() === 'work,study' &&
+        requests[0].labels.join() === 'Work,Study,Sport' && switcher.snapshot().missing[0].tags.has(c.key),
+        'Name all saved marks after app exit but only offer active contexts for removal');
+    check(!switcher.preview(b).reopen, 'Do not promise a relaunch of a shared window just closed');
+    switcher.switchTo(b);
+    await flush();
+    check(!opens.length && closes.length === 1 && closes[0] === leave && marks.has(keep, b.key),
+        'Closing just Work leaves Study open without undoing the manual close');
+    switcher.switchTo(ab);
+    await flush();
+    check(opens.length === 2 && count(b) === 2 && count(c) === 1,
+        'Returning to Work restores the shared window once with all its tags');
+    switcher.switchTo(null);
+    keep.closed();
+    check(requests.length === 1, 'A calendar gap has no context to close');
+}
+{
+    const {backend, switcher, makeWindow, opens} = fixture();
+    backend.restoreProfiles = profile => [profile, {...profile}];
+    switcher.switchTo(ab);
+    const requests = [];
+    switcher.onManualClose = request => requests.push(request);
+    const folders = makeWindow(a, b, c);
+    const only = makeWindow(a);
+    await flush();
+    folders.closed();
+    only.closed();
+    const {missing} = switcher.snapshot();
+    check(missing.length === 4 && missing.every(r => r.tags.has(a.key)) &&
+        missing.filter(r => r.tags.has(b.key) && r.tags.has(c.key)).length === 2,
+        'Keep all marks on every saved folder when the application quits');
+    requests[0].remove([a.key]);
+    const remaining = switcher.snapshot().missing;
+    check(remaining.filter(r => r.tags.has(a.key)).length === 2 &&
+        remaining.filter(r => !r.tags.has(a.key) && r.tags.has(b.key) && r.tags.has(c.key)).length === 2,
+        'Explicit removal after an app quit applies to all saved folders of just that window');
+    switcher.switchTo(a);
+    await flush();
+    check(!opens.length, 'A remaining shared tag does not immediately undo an app exit');
+    switcher.switchTo(b);
+    await flush();
+    check(opens.length === 2, 'Preserved marks restore on the next activation');
+}
+
+{
+    const {switcher, count, makeWindow, closes, opens} = fixture();
     makeWindow(a);
     makeWindow(b);
     makeWindow(a, b);
@@ -172,7 +335,7 @@ function fixture() {
     check(switcher.preview(ab).reopen === 3, 'Count a missing shared window only once');
     switcher.switchTo(ab);
     await flush();
-    check(opens.length === 3 && marks.members(a).size === 2 && marks.members(b).size === 2,
+    check(opens.length === 3 && count(a) === 2 && count(b) === 2,
         'Restore windows belonging to either active tag once');
 
     const ac = {...a, others: [c]};
@@ -180,8 +343,7 @@ function fixture() {
     check(counts.close === 1 && counts.reopen === 1, 'Preview changes to the secondary context alone');
     switcher.switchTo(ac);
     await flush();
-    check(closes.length === 5 && opens.length === 4 && marks.members(a).size === 2 &&
-        marks.members(b).size === 1 && marks.members(c).size === 1,
+    check(closes.length === 5 && opens.length === 4 && count(a) === 2 && count(b) === 1 && count(c) === 1,
         'Changing the secondary context leaves the shared window open');
     switcher.switchTo(null);
     await flush();
@@ -199,10 +361,11 @@ function fixture() {
     before.switcher.destroy();
 
     const recovery = fixture();
-    recovery.switcher.recover(saved, ab);
+    recovery.switcher.resume(inherited(saved), []);
+    recovery.switcher.switchTo(ab);
     await flush();
-    check(recovery.opens.length === 3 && recovery.marks.members(b).size === 2 &&
-        !recovery.marks.has(second, b.key), 'Explicit recovery includes secondary and shared windows once');
+    check(recovery.opens.length === 3 && recovery.count(b) === 2 &&
+        !recovery.marks.has(second, b.key), 'Login restores secondary and shared windows once');
 
     const {switcher, opens, closes} = fixture();
     switcher.resume(saved, [first, shared]); // The second window went away during the reload.
@@ -212,7 +375,7 @@ function fixture() {
         'Reordering the same set after a reload updates the primary without replaying the switch');
     shared.closed();
     const parked = switcher.snapshot().missing.find(record => record.tags.has(c.key));
-    check(parked?.tags.size === 1, 'A manual close removes both active marks and preserves inactive marks');
+    check(parked?.tags.size === 3, 'Closing a shared window preserves all marks at every level');
 }
 {
     const {switcher, makeWindow, opens, closes, marks} = fixture();
@@ -427,7 +590,8 @@ for (const change of ['none', 'add unrelated', 'switch back', 'add outgoing', 'g
     check(attempts === 2, 'An old notification cannot reopen windows after a switch');
     switcher.switchTo(a);
     await flush();
-    check(attempts === 3 && marks.members(a).size === 2, 'Only the missing window is retried');
+    check(attempts === 3 && opens.length === 2 && opens.every(win => marks.has(win, a.key)),
+        'Only the missing window is retried');
 }
 {
     const {backend, switcher, makeWindow, opens, reports} = fixture();
@@ -536,13 +700,15 @@ for (const change of ['none', 'add unrelated', 'switch back', 'add outgoing', 'g
     await flush();
     first.closed();
     check(!changes.size, 'Stop observing a closed window');
-    check(!switcher.snapshot().missing[0].tags.has(a.key), 'Manual close removes the active mark');
+    check(switcher.snapshot().missing[0].tags.has(a.key), 'An app closing keeps the active mark');
     switcher.switchTo(c);
     switcher.switchTo(b);
     await flush();
     check(opens[0].path === '/second/Work' && changes.has(opens[0]), 'Track the latest folder across a manual close');
     marks.toggle(opens[0], b);
-    check(!changes.size, 'Removing a mark releases the content watcher');
+    check(changes.has(opens[0]), 'Keep observing the window while another mark remains');
+    marks.toggle(opens[0], a);
+    check(!changes.size, 'Removing the final mark releases the content watcher');
 }
 {
     const {backend, switcher, makeWindow, marks, opens, closes} = fixture();
@@ -554,7 +720,7 @@ for (const change of ['none', 'add unrelated', 'switch back', 'add outgoing', 'g
     check(switcher.preview(a).reopen === 2, 'Preview the actual number of Files windows to reopen');
     switcher.switchTo(a);
     await flush();
-    check(opens.length === 2 && marks.members(c).size === 2, 'Each reopened folder keeps every tag');
+    check(opens.length === 2 && opens.every(win => marks.has(win, c.key)), 'Each reopened folder keeps every tag');
     marks.toggle(opens[0], a);
     check(marks.has(opens[1], a.key), 'Changing one folder mark leaves the other folder alone');
     switcher.switchTo(b);
@@ -595,7 +761,7 @@ for (const change of ['none', 'add unrelated', 'switch back', 'add outgoing', 'g
     await flush();
     manual.closed();
     const snapshot = before.switcher.snapshot();
-    check(snapshot.missing.length === 1, 'Closing a window with only the active mark forgets it');
+    check(snapshot.missing.length === 2, 'An app exit preserves even a single active mark');
     before.switcher.destroy();
     const {switcher, marks, closes, opens, makeWindow} = fixture();
     const replacement = makeWindow();
@@ -630,8 +796,9 @@ for (const change of ['none', 'add unrelated', 'switch back', 'add outgoing', 'g
     const existing = next.makeWindow();
     existing.get_stable_sequence = live.get_stable_sequence;
     existing.get_pid = live.get_pid;
-    check(next.switcher.recover(saved, a) === 2, 'Import an older session explicitly');
-    check(next.switcher.recover(saved, a) === 0, 'Re-importing does not duplicate pending records');
+    next.switcher.resume(inherited(saved), [existing]);
+    next.switcher.switchTo(a);
+    next.switcher.switchTo(a);
     check(next.switcher.snapshot().missing.length === 2, 'In-flight opens still have recoverable state');
     await flush();
     check(!next.marks.has(existing, a.key) && !next.closes.length && next.opens.length === 1,
@@ -640,7 +807,8 @@ for (const change of ['none', 'add unrelated', 'switch back', 'add outgoing', 'g
     next.switcher.switchTo(c);
     await flush();
     check(next.opens.length === 2 && next.marks.has(next.opens[1], c.key), 'Recover inactive contexts on demand');
-    check(next.switcher.recover(saved, c) === 0, 'Logical IDs survive closing and reopening');
+    check(next.switcher.snapshot().missing[0].id === saved.live.get(live.get_stable_sequence()).id,
+        'Logical IDs survive closing and reopening');
 }
 {
     const {backend, switcher, makeWindow} = fixture();
@@ -670,7 +838,7 @@ for (const change of ['none', 'add unrelated', 'switch back', 'add outgoing', 'g
     const {switcher, backend, opens, closes, marks, makeWindow} = fixture();
     backend.ready = false;
     const unrelated = makeWindow();
-    switcher.resume({target: null, live: new Map(), missing: [...saved.live.values()]}, [unrelated]);
+    switcher.resume(inherited(saved), [unrelated]);
     const calendar = new ContextSelection();
     calendar.update([], 65);
     switcher.switchTo(calendar.target);

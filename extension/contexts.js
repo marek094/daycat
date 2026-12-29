@@ -223,15 +223,26 @@ export class ContextSelection {
     }
 
     _checkTag(tag, pins, following) {
-        const active = contextTags(this.current);
-        if (!active.some(item => item.key === tag.key))
+        if (!contextKeys(this.current).includes(tag.key))
             return group([tag, ...pins], following);
+        return this._without([tag.key], following);
+    }
+
+    _without(keys, following = this.following) {
         // Removing an extra pin leaves the calendar running. Unchecking a
         // scheduled tag explicitly picks the rest, even if the set is empty.
-        const keep = item => item.key !== tag.key;
-        if (following && !contextKeys(this.calendar).includes(tag.key))
-            return group(pins.filter(keep), true);
-        return group(active.filter(keep).map(({eventId, ...pin}) => pin)) ?? NO_CONTEXT;
+        const keep = item => !keys.includes(item.key);
+        if (following && contextTags(this.calendar).every(keep))
+            return group(contextTags(this.manual).filter(keep), true);
+        return group(contextTags(this.current).filter(keep).map(({eventId, ...pin}) => pin)) ?? NO_CONTEXT;
+    }
+
+    close(keys) {
+        // A calendar gap leaves windows alone. Closing the last context
+        // explicitly puts its windows away, even if it was an extra pin.
+        const manual = this._without(keys);
+        this.temporary = null;
+        this.manual = this.targetFor(manual) ? manual : NO_CONTEXT;
     }
 
     choose(tag, action) {
@@ -239,7 +250,7 @@ export class ContextSelection {
         this.temporary = null;
     }
 
-    // A pick from the overview has a tag but no occurrence. Once attached,
+    // A menu choice has a tag but no occurrence. Once attached,
     // keep the same bar through clock ticks, calendar edits and restarts.
     alignPin(intervals, minute) {
         const pins = contextTags(this.pin);
@@ -314,16 +325,6 @@ export class WindowMarks {
 
     has(window, key) {
         return this._windows.get(window)?.has(key) ?? false;
-    }
-
-    members(target) {
-        const keys = contextKeys(target);
-        const windows = new Set();
-        for (const [window, tags] of this._windows) {
-            if (keys.some(key => tags.has(key)))
-                windows.add(window);
-        }
-        return windows;
     }
 
     bind(window, tags) {

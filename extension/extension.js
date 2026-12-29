@@ -13,7 +13,7 @@ import {SmartNotifications} from './notifications.js';
 import {PanelFit} from './fit.js';
 import {Ruler} from './ruler.js';
 import {FULL_DAY, TimeRange, dayKey} from './timeline.js';
-import {Level, migrateUsageLevel} from './usage.js';
+import {contextOptions, Level, migrateUsageLevel} from './usage.js';
 
 const {BUTTON_PRESS, BUTTON_RELEASE, TOUCH_BEGIN, TOUCH_UPDATE, TOUCH_END, TOUCH_CANCEL} = Clutter.EventType;
 
@@ -112,7 +112,7 @@ export default class Daycat extends Extension {
             click.cancel();
             this._ruler.hover(null);
             this._notices.configure(settings);
-            this._syncContexts(settings.get_int('usage-level')).catch(error =>
+            this._syncContexts(settings).catch(error =>
                 console.error('Daycat could not configure window contexts', error));
         };
         settings.connectObject('changed::start-hour', configure, 'changed::end-hour', configure,
@@ -173,10 +173,10 @@ export default class Daycat extends Extension {
             this._ruler.hover(this._hitAt(...global.get_pointer()), this._contexts, true);
     }
 
-    async _syncContexts(level) {
+    async _syncContexts(settings) {
         // A level change also invalidates any earlier asynchronous startup.
-        const multiple = level >= Level.MULTIPLE;
-        const options = this._contextOptions = {controls: level >= Level.CONTROLS, multiple};
+        const level = settings.get_int('usage-level');
+        const options = this._contextOptions = contextOptions(level);
         if (level < Level.CONTEXTS) {
             if (this._contexts) {
                 // destroy() flushes the checkpoint. Re-read it on resume so
@@ -196,16 +196,16 @@ export default class Daycat extends Extension {
             if (this._contextOptions !== options)
                 return;
             this._contexts = new WindowContexts(this._agenda, this._unsaved ?? snapshot, this.dir,
-                store, this._ruler, multiple);
+                store, this._ruler, options.multiple);
             this._contexts.onChange = () => this._updateNotices();
             this._unsaved = null;
         } else {
-            if (level < Level.MULTIPLE)
+            if (!options.multiple)
                 this._contexts.selection.temporary = null;
-            if (this._contexts.multiple !== multiple)
-                this._contexts.setMultiple(multiple);
+            if (this._contexts.multiple !== options.multiple)
+                this._contexts.setMultiple(options.multiple);
         }
-        this._contexts.setPanelMode(level === Level.PANEL);
+        this._contexts.setPanelMode(options.panel, settings);
         this._refresh();
     }
 
