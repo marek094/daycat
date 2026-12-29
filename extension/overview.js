@@ -190,9 +190,12 @@ export class WindowContexts {
         this._showMarker(this._selection.target?.marker ?? null);
         this._picker?.update();
         const context = this._selection.current;
-        if (context?.label === this._context?.label && this._palette === this._agenda.palette)
+        const gradient = context && tagGradient(context.key, this._agenda.palette);
+        if (context?.label === this._context?.label && this._gradient === gradient &&
+            this._palette === this._agenda.palette)
             return;
         this._context = context;
+        this._gradient = gradient;
         this._palette = this._agenda.palette;
         this._clear();
         this._sync();
@@ -217,10 +220,8 @@ export class WindowContexts {
         this._picker ??= new ContextPicker(this._owner, this._selection, this._marks, this._agenda,
             tag => this.choose(tag), this._store, name => this._recover(name));
 
-        if (this._context && !this._tints.length) {
-            const gradient = tagGradient(this._context.key, this._palette);
-            this._tints = Main.layoutManager.monitors.map(monitor => overviewTint(monitor, gradient));
-        }
+        if (this._context && !this._tints.length)
+            this._tints = Main.layoutManager.monitors.map(monitor => overviewTint(monitor, this._gradient));
 
         // Shell creates a separate preview for each workspace a window is on.
         // Watch only the window containers, leaving Shell's gestures intact.

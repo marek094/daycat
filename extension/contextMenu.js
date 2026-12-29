@@ -8,13 +8,13 @@ import {CheckBox} from 'resource:///org/gnome/shell/ui/checkBox.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {tagGradient} from './colors.js';
+import {swatch, tagGradient} from './colors.js';
 import {NO_CONTEXT} from './contexts.js';
 import {column} from './widgets.js';
 import {WINDOWKEEP, saveMarkedWindows, windowKeepAvailable} from './windowkeep.js';
 
 const {CENTER} = Clutter.ActorAlign;
-export const color = (key, palette) => '#' + tagGradient(key, palette)[0].toString(16).padStart(6, '0');
+export const color = (key, palette) => '#' + swatch(tagGradient(key, palette)).toString(16).padStart(6, '0');
 
 function popup(button) {
     const menu = new PopupMenu.PopupMenu(button, 0.5, St.Side.TOP);

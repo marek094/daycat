@@ -19,9 +19,8 @@ export class TaskStore {
     // Keep only one day of paint data. No titles, tags or IDs, and no
     // preview events in the editable agenda or the window switcher.
     savePreview(day, zone, events, palette) {
-        const colors = [...palette.gradients, palette.complete];
-        const rows = events.map(({start, end, gradient, completedGradient, done}) =>
-            [start, end, colors.indexOf(done ? completedGradient : gradient), done]);
+        const rows = events.map(({start, end, gradient, done}) =>
+            [start, end, palette.gradients.indexOf(gradient), done]);
         const value = new GLib.Variant('(ssa(iiib))', [day, zone, rows]);
         if (!this._panel.get_value('ruler-preview').equal(value))
             this._panel.set_value('ruler-preview', value);
@@ -31,11 +30,11 @@ export class TaskStore {
         const [date, timezone, rows] = this._panel.get_value('ruler-preview').deepUnpack();
         if (date !== day || timezone !== zone)
             return [];
-        const colors = [...palette.gradients, palette.complete];
+        const colors = palette.gradients;
         return rows.filter(([start, end, index]) =>
             start >= 0 && start < end && end <= 1440 && colors[index])
             .map(([start, end, index, done]) => ({
-                start, end, done, gradient: colors[index], completedGradient: colors[index],
+                start, end, done, gradient: colors[index],
             }));
     }
 

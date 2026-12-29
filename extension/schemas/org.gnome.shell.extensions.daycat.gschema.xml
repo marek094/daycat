@@ -21,6 +21,10 @@
       <default>'neon'</default>
       <summary>Colors for calendar and focus intervals</summary>
     </key>
+    <key name="tag-color-slots" type="a{su}">
+      <default>{}</default>
+      <summary>Remember each calendar tag’s gradient by its fingerprint</summary>
+    </key>
     <key name="tick-position" type="s">
       <choices>
         <choice value="bottom"/>
@@ -44,6 +48,10 @@
     <key name="enable-contexts" type="b">
       <default>true</default>
       <summary>Enable window contexts in the overview</summary>
+    </key>
+    <key name="click-contexts" type="b">
+      <default>true</default>
+      <summary>Switch contexts by clicking tagged intervals on the ruler</summary>
     </key>
   </schema>
   <schema id="org.gnome.shell.extensions.daycat">

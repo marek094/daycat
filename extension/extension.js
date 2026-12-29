@@ -7,7 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 import {Agenda} from './agenda.js';
-import {PALETTES} from './colors.js';
+import {createPalettes} from './colors.js';
 import {PanelFit} from './fit.js';
 import {Ruler} from './ruler.js';
 import {TimeRange, dayKey} from './timeline.js';
@@ -18,6 +18,7 @@ export default class Daycat extends Extension {
         this._button.add_style_class_name('daycat-button');
         // A live upgrade can still have the previous version's metadata.
         const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
+        const palettes = createPalettes(settings);
         this._ruler = new Ruler(settings);
         this._button.add_child(this._ruler.actor);
         const {menu} = this._button;
@@ -35,6 +36,9 @@ export default class Daycat extends Extension {
         this._button.connect('captured-event', (_actor, event) => {
             if (event.type() !== Clutter.EventType.TOUCH_BEGIN &&
                 !(event.type() === Clutter.EventType.BUTTON_PRESS && event.get_button() === 1))
+                return Clutter.EVENT_PROPAGATE;
+            // Keep interval labels available even when clicks always open the agenda.
+            if (!settings.get_boolean('click-contexts'))
                 return Clutter.EVENT_PROPAGATE;
             const context = this._hit(event)?.bar?.event.context;
             if (!context)
@@ -64,7 +68,7 @@ export default class Daycat extends Extension {
         const configure = () => {
             this._range = new TimeRange(settings.get_int('start-hour'), settings.get_int('end-hour'));
             this._ruler.hover(null);
-            this._agenda.configure(this._range, PALETTES[settings.get_string('palette')]);
+            this._agenda.configure(this._range, palettes[settings.get_string('palette')]);
             this._tick();
         };
         const syncContexts = () => this._syncContexts(settings).catch(error =>
