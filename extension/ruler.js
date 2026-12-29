@@ -59,7 +59,7 @@ export class Ruler {
         this._ghost.opacity = 232;
         this._ghost.add_effect(new Clutter.DesaturateEffect({factor: 1}));
         const frost = new Clutter.BrightnessContrastEffect();
-        frost.set_brightness_full(0.35, 0.54, 0.67);
+        frost.set_brightness_full(0.10, 0.29, 0.42);
         this._ghost.add_effect(frost);
         this.actor.connect('notify::width', () => this._move());
     }
