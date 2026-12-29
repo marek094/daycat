@@ -89,6 +89,7 @@ export class WindowSwitcher {
     recover({live, missing}, target) {
         const known = new Set([...this._live.values(), ...this._missing].map(r => r.id));
         this._target = target;
+        const incoming = [];
         let count = 0;
         const add = (record, wasOpen) => {
             if (!record.profile || known.has(record.id))
@@ -96,7 +97,7 @@ export class WindowSwitcher {
             known.add(record.id);
             for (const saved of this._park(record)) {
                 if (target ? saved.tags.has(target.key) : wasOpen)
-                    this._queueOpen(saved, !target);
+                    incoming.push(saved);
                 count++;
             }
         };
@@ -104,6 +105,7 @@ export class WindowSwitcher {
             add(record, true);
         for (const record of missing)
             add(record, false);
+        this._restore(incoming, !target);
         this._save();
         return count;
     }
@@ -172,11 +174,10 @@ export class WindowSwitcher {
         this._save();
         if (!record.profile || !record.tags.size)
             return;
-        for (const missing of this._park(record)) {
-            // An app may finish closing after the user has already switched back.
-            if (!this._ending && requested && record.tags.has(this._target?.key))
-                this._queueOpen(missing);
-        }
+        const missing = this._park(record);
+        // An app may finish closing after the user has already switched back.
+        if (!this._ending && requested && record.tags.has(this._target?.key))
+            this._restore(missing);
     }
 
     _park(record) {
@@ -224,8 +225,7 @@ export class WindowSwitcher {
                 this._close(window, record);
             }
         }
-        for (const record of this._incoming(target.key))
-            this._queueOpen(record);
+        this._restore(this._incoming(target.key));
     }
 
     async _close(window, record) {
@@ -266,10 +266,35 @@ export class WindowSwitcher {
         }
     }
 
-    _queueOpen(record, recoverInGap = false) {
+    // Collect one result per requested window, including serialized launches
+    // of the same app. A later switch invalidates both the notice and its retry.
+    async _restore(records, recoverInGap = false) {
+        if (!records.length)
+            return;
+        const generation = this._generation;
+        const current = () => generation === this._generation && !this._ending && this._backend.ready !== false;
+        const results = await Promise.all(records.map(record => this._queueOpen(record, recoverInGap)));
+        const failed = results.filter(result => result?.error);
+        if (!failed.length || !current())
+            return;
+
+        // A window with incomplete placement is already open. Never duplicate it.
+        const missing = failed.map(result => result.record).filter(record => this._missing.has(record));
+        this._report(failed[0].error, {
+            total: results.filter(Boolean).length,
+            appIds: failed.map(result => result.appId),
+            missing: missing.length,
+            retry: () => {
+                if (current())
+                    this._restore(missing.filter(record => this._missing.has(record) && !record.queued), recoverInGap);
+            },
+        });
+    }
+
+    _queueOpen(record, recoverInGap) {
         // Only one outstanding launch per app can claim a newly mapped window.
         if (record.queued)
-            return;
+            return record.queued;
         const {appId} = record.profile.windows[0];
         const previous = this._launches.get(appId) ?? Promise.resolve();
         const job = previous.then(async () => {
@@ -277,7 +302,7 @@ export class WindowSwitcher {
             if (this._ending || !this._missing.has(record) || !wanted)
                 return;
             let opened;
-            await this._backend.reopen(record.profile, window => {
+            const state = await this._backend.reopen(record.profile, window => {
                 if (!this._missing.has(record) || !this._bind(window, record.tags))
                     return false;
                 this._missing.delete(record);
@@ -294,10 +319,12 @@ export class WindowSwitcher {
             if (opened && this._live.get(opened) === record && this._target &&
                 !record.tags.has(this._target.key) && !record.away)
                 this._close(opened, record);
-        }).catch(error => {
-            if (this._missing.has(record))
-                this._report(error);
-        }).finally(() => {
+            if (state === 'cancelled')
+                return null;
+            if (!opened || state === 'partial')
+                throw new Error('The window could not be fully restored.');
+            return {record};
+        }).catch(error => ({record, appId, error})).finally(() => {
             if (record.queued === job)
                 record.queued = false;
             if (this._launches.get(appId) === job)
@@ -305,6 +332,7 @@ export class WindowSwitcher {
         });
         record.queued = job;
         this._launches.set(appId, job);
+        return job;
     }
 
     destroy() {

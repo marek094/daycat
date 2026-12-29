@@ -621,7 +621,7 @@ export class WindowLayouts {
             const restore = new NewWindowRestore(extension.stateObj._settings, result => {
                 this._restores.delete(restore);
                 if (restored || result.state === 'cancelled')
-                    resolve();
+                    resolve(result.state);
                 else
                     reject(new Error(`Could not reopen ${info.get_display_name()}. ${result.failures[0] ?? result.warnings[0] ?? ''}`));
             });

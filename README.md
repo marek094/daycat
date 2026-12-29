@@ -160,6 +160,7 @@ If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out 
 - **Repeated tags** share one set of marked windows across days. Pick a tag in the overview to place the ghost on its nearest visible interval today. If none matches, only the orange cat fades. Click it to resume **Follow calendar**.
 - **Login** restores your last choice. A pinned tag reopens its windows immediately. **No context** keeps marked windows closed. **Follow calendar** checks which event is active now.
 - **Switching** keeps shared and unmarked windows open. Calendar gaps leave open windows alone. Choose **Follow calendar** to resume automatic switching.
+- **Incomplete restore** — Expand the notification to retry missing windows or choose **Report issue…** to open a GitHub draft with the affected app names. You review and submit it.
 - **Closing a window yourself** removes its active mark. Other marks survive. Context switches, logout, reboot and power-off preserve marks.
 - **Tiling** restores the split, size and position where possible. Tiling Assistant can also reconnect compatible marked tiles on the same workspace and monitor.
 - **No context** closes eligible marked windows. Turn off **⚙ → Window contexts** to pause switching and hide the controls.

@@ -9,6 +9,7 @@ import {paintGradient, tagGradient} from './colors.js';
 import {color, contextMenu, ContextPicker} from './contextMenu.js';
 import {ContextSelection, WindowMarks, withWindowCounts} from './contexts.js';
 import {ContextStore} from './contextStore.js';
+import {showRestoreNotice} from './restoreNotice.js';
 import {watchSessionEnd} from './sessionEnd.js';
 import {WindowSwitcher} from './switcher.js';
 import {discoverWindowKeep, WINDOWKEEP} from './windowkeep.js';
@@ -100,7 +101,7 @@ export class WindowContexts {
             }
             this._picker?.update();
             return true;
-        }, error => Main.notifyError('Daycat window switching', error.message), () => this._save());
+        }, (error, restore) => this._report(error, restore), () => this._save());
         this._marks = new WindowMarks(owner, this._switcher);
         this._badges = new Map();
         this._tints = [];
@@ -145,6 +146,16 @@ export class WindowContexts {
             this._store?.schedule(() => this.snapshot());
     }
 
+    _report(error, restore) {
+        if (!restore) {
+            Main.notifyError('Daycat window switching', error.message);
+            return;
+        }
+        this._restoreNotice?.destroy();
+        this._restoreNotice = showRestoreNotice(this._selection.current, restore);
+        this._restoreNotice.connect('destroy', () => this._restoreNotice = null);
+    }
+
     async _recover(name) {
         const saved = await this._store.previous(name);
         if (!this._owner || this._selection.ending)
@@ -161,6 +172,7 @@ export class WindowContexts {
     }
 
     destroy() {
+        this._restoreNotice?.destroy();
         this._stopWatching();
         this._store?.flush();
         this._owner.destroy();
@@ -212,6 +224,8 @@ export class WindowContexts {
         this._ruler.setPin(this.pinned ? this._selection.current : null);
         this._picker?.update();
         const context = this._selection.current;
+        if (context?.key !== this._context?.key)
+            this._restoreNotice?.destroy();
         const gradient = context && tagGradient(context.key, this._agenda.palette);
         if (context?.label === this._context?.label && this._gradient === gradient &&
             this._palette === this._agenda.palette)

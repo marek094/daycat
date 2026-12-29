@@ -33,7 +33,7 @@ selection.update([], 90);
 check(selection.target === null, 'A calendar gap is distinct from No context');
 
 function fixture() {
-    const closes = [], opens = [], errors = [];
+    const closes = [], opens = [], errors = [], reports = [];
     const backend = {
         async capture(window) {
             if (window.fail)
@@ -55,7 +55,11 @@ function fixture() {
         destroy() {},
     };
     const switcher = new WindowSwitcher(backend, (window, tags) => marks.bind(window, tags),
-        error => errors.push(error.message));
+        (error, restore) => {
+            errors.push(error.message);
+            if (restore)
+                reports.push(restore);
+        });
     const marks = new WindowMarks(null, switcher);
     function makeWindow(...tags) {
         const id = ++nextWindowId;
@@ -72,7 +76,7 @@ function fixture() {
         return window;
     }
     switcher.switchTo(a);
-    return {backend, switcher, marks, makeWindow, closes, opens, errors};
+    return {backend, switcher, marks, makeWindow, closes, opens, errors, reports};
 }
 
 {
@@ -241,7 +245,7 @@ for (const cancel of ['none', 'switch back', 'remove mark', 'disable', 'already 
 }
 
 {
-    const {backend, switcher, makeWindow, marks, opens, errors} = fixture();
+    const {backend, switcher, makeWindow, marks, opens, errors, reports} = fixture();
     makeWindow(a);
     makeWindow(a);
     switcher.switchTo(b);
@@ -263,10 +267,59 @@ for (const cancel of ['none', 'switch back', 'remove mark', 'disable', 'already 
     fail();
     await flush();
     check(errors.includes('launch failed') && opens.length === 1, 'A failed launch releases the queue');
+    check(reports.length === 1 && reports[0].total === 2 && reports[0].missing === 1,
+        'One report includes both attempted windows of the same app');
     switcher.switchTo(null);
+    reports[0].retry();
+    await flush();
+    check(attempts === 2, 'An old notification cannot reopen windows after a switch');
     switcher.switchTo(a);
     await flush();
     check(attempts === 3 && marks.members(a.key).size === 2, 'Only the missing window is retried');
+}
+{
+    const {backend, switcher, makeWindow, opens, reports} = fixture();
+    for (let i = 0; i < 4; i++)
+        makeWindow(a);
+    switcher.switchTo(b);
+    await flush();
+    let attempts = 0;
+    const reopen = backend.reopen;
+    backend.reopen = async (profile, bind) => {
+        const attempt = ++attempts;
+        if (attempt === 1)
+            throw new Error('private document path');
+        if (attempt === 2)
+            return 'cancelled';
+        await reopen(profile, bind);
+        return attempt === 3 ? 'partial' : 'complete';
+    };
+    switcher.switchTo(a);
+    await flush();
+    const [report] = reports;
+    check(reports.length === 1 && report.total === 3 && report.missing === 1 && opens.length === 2,
+        'Skip cancellations and distinguish partial placement from a missing window');
+    check(report.appIds.join(',') === 'same.desktop,same.desktop' &&
+        !JSON.stringify(report).includes('private'), 'Report only application IDs and counts');
+    report.retry();
+    report.retry();
+    await flush();
+    check(attempts === 5 && opens.length === 3 && reports.length === 1,
+        'Retry only missing windows once and stay silent on success');
+}
+{
+    const {backend, switcher, makeWindow, reports} = fixture();
+    makeWindow(a);
+    switcher.switchTo(b);
+    await flush();
+    let fail;
+    backend.reopen = () => new Promise((_resolve, reject) => { fail = reject; });
+    switcher.switchTo(a);
+    await flush();
+    switcher.switchTo(b);
+    fail(new Error('late launch failure'));
+    await flush();
+    check(!reports.length, 'A stale failure cannot interrupt a different context');
 }
 {
     const {backend, switcher, makeWindow, marks, opens, closes} = fixture();
