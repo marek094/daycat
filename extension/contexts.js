@@ -16,6 +16,46 @@ export function intervalContext(day, event) {
     return {key, label, marker};
 }
 
+// Bars are rebuilt on repaint. Match the occurrence, even when two adjacent
+// intervals share a tag. The time cat takes priority over the bar below it.
+function clickTarget(hit) {
+    return hit?.resume ? 'resume' : hit?.bar?.event.context?.marker;
+}
+
+export class ContextClick {
+    constructor(dragThreshold) {
+        this._dragThreshold = dragThreshold;
+    }
+
+    begin(hit, sequence = null) {
+        const target = clickTarget(hit);
+        this._press = target ? {target, x: hit.x, y: hit.y, sequence} : null;
+        return !!this._press;
+    }
+
+    cancel() {
+        this._press = null;
+    }
+
+    move(hit, sequence = null) {
+        const press = this._press;
+        if (!press || press.sequence !== sequence)
+            return;
+        if (clickTarget(hit) !== press.target ||
+            Math.abs(hit.x - press.x) > this._dragThreshold ||
+            Math.abs(hit.y - press.y) > this._dragThreshold)
+            this.cancel();
+    }
+
+    release(hit, sequence = null) {
+        this.move(hit, sequence);
+        if (!this._press || this._press.sequence !== sequence)
+            return false;
+        this.cancel();
+        return true;
+    }
+}
+
 // Contexts follow the actual event times, including minutes between ruler stops.
 // Prefer the most recent start, then the shorter event for simultaneous starts.
 export function currentContext(events, minute) {

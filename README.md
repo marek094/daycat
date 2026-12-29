@@ -156,7 +156,7 @@ If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out 
 
 ### How contexts work
 
-- **On the ruler**, click a highlighted bar to pin its tag. The ghost cat marks that interval while the dimmer cat keeps time. Click the same bar again to resume **Follow calendar**. **Shift-click** opens the agenda instead.
+- **On the ruler**, click a highlighted bar to pin its tag. The ghost cat marks that interval while the dimmer cat keeps time. Click the same bar again to resume **Follow calendar**. Drag off the bar or cat before releasing to cancel. **Shift-click** opens the agenda instead.
 - **Repeated tags** share one set of marked windows across days. Pick a tag in the overview to place the ghost on its nearest visible interval today. If none matches, only the orange cat fades. Click it to resume **Follow calendar**.
 - **Login** restores your last choice. A pinned tag reopens its windows immediately. **No context** keeps marked windows closed. **Follow calendar** checks which event is active now.
 - **Switching** keeps shared and unmarked windows open. Calendar gaps leave open windows alone. Choose **Follow calendar** to resume automatic switching.

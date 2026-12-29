@@ -1,6 +1,8 @@
 import Gio from 'gi://Gio';
 
-import {ContextSelection, currentContext, intervalContext, NO_CONTEXT, WindowMarks} from '../extension/contexts.js';
+import {
+    ContextClick, ContextSelection, currentContext, intervalContext, NO_CONTEXT, WindowMarks,
+} from '../extension/contexts.js';
 import {saveMarkedWindows, windowKeepAvailable} from '../extension/windowkeep.js';
 
 function equal(actual, expected) {
@@ -48,6 +50,33 @@ equal(intervalContext(day, {...research, category: 'Other'}).marker === morning.
 equal(intervalContext('2026-12-30', research).marker === morning.marker, false);
 equal(intervalContext(day, {start: 540, end: 600}), null); // Startup preview
 equal(intervalContext(day, {id: 'plain', text: 'Untitled'}), null);
+
+// Only a release on the original occurrence can commit a click. A repaint
+// replaces the bar object, and the time cat can cover that same interval.
+const click = new ContextClick(8);
+const hit = (context, x = 100, y = 12) => ({x, y, bar: {event: {context}}});
+const cat = {...hit(morning), resume: true};
+equal(click.begin(hit(null)), false);
+equal(click.release(hit(morning)), false);
+equal(click.begin(hit(morning)), true);
+equal(click.release(hit({...morning}, 102, 13)), true);
+equal(click.release(hit(morning)), false);
+click.begin(hit(morning));
+equal(click.release(hit(evening, 101)), false);
+click.begin(cat);
+equal(click.release(hit(morning)), false);
+click.begin(cat);
+equal(click.release(cat), true);
+for (const target of [null, hit(evening), hit(morning, 109), hit(morning, 100, 21)]) {
+    click.begin(hit(morning));
+    click.move(target);
+    equal(click.release(hit(morning)), false); // Returning cannot rearm a cancelled click.
+}
+click.begin(cat, 0);
+equal(click.release(cat, 1), false);
+click.cancel();
+equal(click.release(cat, 0), false);
+
 selection.choose(morning);
 selection.update(events, 560);
 equal(selection.current, morning);

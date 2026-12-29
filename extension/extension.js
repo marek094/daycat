@@ -8,9 +8,12 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 import {Agenda} from './agenda.js';
 import {createPalettes} from './colors.js';
+import {ContextClick} from './contexts.js';
 import {PanelFit} from './fit.js';
 import {Ruler} from './ruler.js';
 import {TimeRange, dayKey} from './timeline.js';
+
+const {BUTTON_PRESS, BUTTON_RELEASE, TOUCH_BEGIN, TOUCH_UPDATE, TOUCH_END, TOUCH_CANCEL} = Clutter.EventType;
 
 export default class Daycat extends Extension {
     enable() {
@@ -22,39 +25,53 @@ export default class Daycat extends Extension {
         this._ruler = new Ruler(settings);
         this._button.add_child(this._ruler.actor);
         const {menu} = this._button;
+        const click = new ContextClick(Clutter.Settings.get_default().dnd_drag_threshold);
         // Shell can deliver a final leave after destroying the ruler.
         this._button.connectObject('motion-event', (_actor, event) => {
-            this._ruler.hover(this._hit(event), this._contexts);
+            const hit = this._hit(event);
+            click.move(hit);
+            this._ruler.hover(hit, this._contexts);
             return Clutter.EVENT_PROPAGATE;
         }, 'leave-event', () => {
+            click.cancel();
             this._ruler.hover(null);
             return Clutter.EVENT_PROPAGATE;
         }, this._ruler.actor);
 
-        // Consume a context click before PanelMenu's own click gesture can
-        // open the agenda. Shift and an already-open agenda keep time editing.
+        // Reserve the press before PanelMenu can open the agenda. Only a
+        // matching release can switch contexts and close marked windows.
         this._button.connect('captured-event', (_actor, event) => {
-            if (event.type() !== Clutter.EventType.TOUCH_BEGIN &&
-                !(event.type() === Clutter.EventType.BUTTON_PRESS && event.get_button() === 1))
+            const type = event.type();
+            if (type === TOUCH_CANCEL) {
+                click.cancel();
+                return Clutter.EVENT_PROPAGATE;
+            }
+            const begin = type === TOUCH_BEGIN || (type === BUTTON_PRESS && event.get_button() === 1);
+            const end = type === TOUCH_END || (type === BUTTON_RELEASE && event.get_button() === 1);
+            if (!begin && !end && type !== TOUCH_UPDATE)
                 return Clutter.EVENT_PROPAGATE;
             // Keep interval labels available even when clicks always open the agenda.
             if (!settings.get_boolean('click-contexts'))
                 return Clutter.EVENT_PROPAGATE;
             const hit = this._hit(event);
-            const context = hit?.bar?.event.context;
-            if (!hit?.resume && !context)
+            const sequence = event.get_event_sequence()?.get_slot();
+            if (begin)
+                return click.begin(hit, sequence) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+            if (type === TOUCH_UPDATE) {
+                click.move(hit, sequence);
+                return Clutter.EVENT_PROPAGATE;
+            }
+            if (!click.release(hit, sequence))
                 return Clutter.EVENT_PROPAGATE;
             this._ruler.hover(null);
-            // The time cat takes priority over any interval painted underneath.
-            this._contexts.choose(hit.resume ? null : context);
+            this._contexts.choose(hit.resume ? null : hit.bar.event.context);
             return Clutter.EVENT_STOP;
         });
 
         this._agenda = new Agenda(menu, this.dir, () => this._refresh(), this.uuid);
         // Capture a new quarter before the menu manager handles outside clicks.
         menu.actor.connect('captured-event', (_actor, event) => {
-            if (event.type() === Clutter.EventType.BUTTON_PRESS ||
-                event.type() === Clutter.EventType.TOUCH_BEGIN) {
+            if (event.type() === BUTTON_PRESS || event.type() === TOUCH_BEGIN) {
                 const slot = this._hit(event)?.slot;
                 if (slot != null && slot !== this._agenda.start) {
                     this._agenda.select(slot, true);
@@ -73,14 +90,19 @@ export default class Daycat extends Extension {
             this._agenda.configure(this._range, palettes[settings.get_string('palette')]);
             this._tick();
         };
-        const syncContexts = () => this._syncContexts(settings).catch(error =>
-            console.error('Daycat could not configure window contexts', error));
+        const syncContexts = () => {
+            click.cancel();
+            this._syncContexts(settings).catch(error =>
+                console.error('Daycat could not configure window contexts', error));
+        };
         settings.connectObject('changed::start-hour', configure, 'changed::end-hour', configure,
-            'changed::palette', configure, 'changed::enable-contexts', syncContexts, this._button);
+            'changed::palette', configure, 'changed::enable-contexts', syncContexts,
+            'changed::click-contexts', () => click.cancel(), this._button);
         configure();
         syncContexts();
         // Wait for the panel menu manager to grab the keyboard before focusing.
         menu.connect('open-state-changed', (_menu, open) => {
+            click.cancel();
             this._ruler.hover(null);
             if (open)
                 this._agenda.open(this._hit(Clutter.get_current_event())?.slot ?? this._currentSlot);
@@ -105,7 +127,7 @@ export default class Daycat extends Extension {
         const launch = this._contexts && !this._button.menu.isOpen &&
             !(state & Clutter.ModifierType.SHIFT_MASK);
         const resume = launch && this._contexts.pinned && this._ruler.timeCatAt(localX, localY);
-        return {slot, resume, bar: launch ? this._ruler.barAt(localX, localY) : null};
+        return {x, y, slot, resume, bar: launch ? this._ruler.barAt(localX, localY) : null};
     }
 
     _tick() {
