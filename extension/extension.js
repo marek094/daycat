@@ -137,7 +137,7 @@ export default class Daycat extends Extension {
                 this._pausedContexts = this._contexts.snapshot();
                 this._contexts.destroy();
                 this._contexts = null;
-                this._ruler.setMarker(null);
+                this._ruler.setPin(null);
                 this._ruler.hover(null);
                 this._today = null;
             }
@@ -151,7 +151,7 @@ export default class Daycat extends Extension {
         if (button !== this._button || !settings.get_boolean('enable-contexts') || this._contexts)
             return;
         this._contexts = new WindowContexts(this._agenda, this._pausedContexts ?? snapshot, this.dir, store,
-            marker => this._ruler.setMarker(marker));
+            this._ruler);
         this._pausedContexts = null;
         this._updateContext();
     }

@@ -80,12 +80,12 @@ export async function loadContexts() {
 }
 
 export class WindowContexts {
-    constructor(agenda, paused, dir, store, showMarker) {
+    constructor(agenda, paused, dir, store, ruler) {
         // Give context-only signal connections their own lifetime. Turning
         // contexts off must leave the panel button and its calendar intact.
         const owner = this._owner = new Clutter.Actor();
         this._agenda = agenda;
-        this._showMarker = showMarker;
+        this._ruler = ruler;
         this._store = store;
         this._deferred = paused?.deferred ?? [];
         this._selection = new ContextSelection();
@@ -170,6 +170,7 @@ export class WindowContexts {
     }
 
     update(events, minute) {
+        this._minute = minute;
         // Loading the calendar after a reload is not a gap between events.
         if (!events && !this._selection.manual)
             return;
@@ -201,8 +202,10 @@ export class WindowContexts {
     }
 
     _applyContext() {
+        if (this.pinned && this._selection.alignPin(this._ruler.todayIntervals, this._minute))
+            this._save();
         this._switcher.switchTo(this._selection.target, this._selection.ending);
-        this._showMarker(this._selection.target?.marker ?? null);
+        this._ruler.setPin(this.pinned ? this._selection.current : null);
         this._picker?.update();
         const context = this._selection.current;
         const gradient = context && tagGradient(context.key, this._agenda.palette);

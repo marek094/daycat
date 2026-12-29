@@ -100,6 +100,42 @@ equal(hint(call), 'Team · Pinned');
 hints.choose(NO_CONTEXT);
 equal(hint(call), 'Team · 14:15–14:30');
 
+// Overview pins select one visible occurrence. Switching to another bar of
+// the same tag still pins that particular event, even if it is farther away.
+const teaching = {key: 'teaching', label: 'Teaching'};
+const visible = schedule.map(event => ({...event, context: intervalContext(day, event)}));
+const [firstLesson, , lastLesson] = visible;
+const pin = new ContextSelection();
+for (const [minute, expected] of [
+    [810, firstLesson], [855, firstLesson], [951, firstLesson],
+    [960, lastLesson], [1000, lastLesson], [1140, lastLesson],
+]) {
+    pin.choose(teaching);
+    pin.alignPin([...visible].reverse(), minute);
+    equal(pin.manual, expected.context);
+}
+pin.alignPin(visible, 850);
+equal(pin.manual, lastLesson.context);
+equal(pin.intervalLabel(firstLesson.context, lesson), 'Teaching · 14:00–15:30');
+equal(pin.intervalLabel(lastLesson.context, later), 'Teaching · Pinned');
+pin.choose(lastLesson.context);
+equal(pin.manual, null);
+pin.alignPin(visible, 850);
+equal(pin.manual, null);
+pin.choose(lastLesson.context);
+pin.alignPin(visible, 850);
+equal(pin.manual, lastLesson.context);
+pin.alignPin([firstLesson], 850);
+equal(pin.manual, firstLesson.context);
+pin.choose(teaching);
+pin.alignPin([{start: 840, end: 930, context: null}, visible[1]], 850);
+equal(pin.manual, teaching);
+pin.alignPin(visible, 850);
+equal(pin.manual, firstLesson.context);
+pin.choose(NO_CONTEXT);
+pin.alignPin(visible, 850);
+equal(pin.target, NO_CONTEXT);
+
 function document(sequence) {
     return {
         title: 'Paper.pdf',

@@ -4,7 +4,7 @@ import {eventTagLabel} from './colors.js';
 import {time} from './timeline.js';
 
 // Window membership uses the tag alone. The extra marker only locates the
-// clicked bar, even when today's calendar repeats the same tag. Keep the
+// pinned bar, even when today's calendar repeats the same tag. Keep the
 // calendar UID and title out of the window checkpoint.
 export function intervalContext(day, event) {
     const label = eventTagLabel(event);
@@ -58,6 +58,34 @@ export class ContextSelection {
 
     choose(tag) {
         this.manual = tag?.marker && tag.marker === this.manual?.marker ? null : tag;
+    }
+
+    // A pick from the overview has a tag but no occurrence. Once attached,
+    // keep the same bar through clock ticks, calendar edits and restarts.
+    alignPin(intervals, minute) {
+        const pin = this.manual;
+        if (!pin?.key)
+            return false;
+        let nearest = null;
+        let distance = Infinity;
+        for (const event of intervals) {
+            if (event.context?.key !== pin.key)
+                continue;
+            if (event.context.marker === pin.marker)
+                return false;
+            // Inside an interval beats an event that just ended. In a gap,
+            // prefer the upcoming event when both edges are equally close.
+            const gap = minute < event.start ? event.start - minute :
+                minute >= event.end ? minute - event.end : -1;
+            if (!nearest || gap < distance || (gap === distance && event.start > nearest.start)) {
+                nearest = event;
+                distance = gap;
+            }
+        }
+        if (!nearest)
+            return false;
+        this.manual = {...pin, marker: nearest.context.marker};
+        return true;
     }
 
     update(events, minute) {

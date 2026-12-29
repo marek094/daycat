@@ -107,7 +107,8 @@ export class Ruler {
 
     _move() {
         if (this._now && this.actor.width > 0) {
-            this._cat.opacity = this._marked ? 85 : this._now.resting ? 150 : 255;
+            // A manual context stays pinned even without a visible interval.
+            this._cat.opacity = this._pin ? 85 : this._now.resting ? 150 : 255;
             const center = this._unit / 2 + this._now.progress * (this.actor.width - this._unit);
             this._cat.translation_x = center - this._cat.width / 2;
             if (this._marked) {
@@ -145,16 +146,22 @@ export class Ruler {
         this._scale.queue_repaint();
     }
 
-    setMarker(marker) {
-        if (this._marker !== marker) {
-            this._marker = marker;
+    get todayIntervals() {
+        return this._today ? this._lanes.flat() : [];
+    }
+
+    setPin(pin) {
+        if (this._pin !== pin) {
+            this._pin = pin;
+            this.hover(null);
             this._syncGhost();
             this._scale.queue_repaint();
         }
     }
 
     _syncGhost() {
-        this._marked = this._marker && this._lanes.flat().find(e => e.context?.marker === this._marker);
+        const marker = this._pin?.marker;
+        this._marked = marker && this.todayIntervals.find(e => e.context?.marker === marker);
         this._ghost.visible = !!this._marked;
         this._move();
     }
