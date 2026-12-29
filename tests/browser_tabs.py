@@ -1,8 +1,13 @@
 """Synthetic browser session records only. Never open a real browser profile."""
 
 from io import BytesIO
+import os
+from pathlib import Path
 from struct import pack
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+from specializations.browser import handle
 from specializations.chromium.tabs import EPOCH, HEADER, read_tabs
 from specializations.firefox.tabs import read_tabs as firefox_tabs
 
@@ -75,5 +80,59 @@ both = {'windows': [
 ]}
 assert firefox_tabs(both, peers, 0) == ['https://example.org/current', 'file:///tmp/notes.pdf']
 assert firefox_tabs(both, [peers[0], peers[0]], 0) is None
+
+# On a cold start, passing the same URLs as the browser's own session
+# doubles the tabs. Compare the full ordered list, including repeats.
+with TemporaryDirectory() as home, patch.dict(os.environ, HOME=home, XDG_CONFIG_HOME=home):
+    urls = ['https://example.org/a', 'https://example.org/b', 'https://example.org/b']
+    single = HEADER + b''.join(tab(1, i + 1, i, url) for i, url in enumerate(urls))
+    for kind, executable, root in [
+        ('brave', 'brave-browser-stable', 'BraveSoftware/Brave-Browser'),
+        ('brave', 'brave-browser-beta', 'BraveSoftware/Brave-Browser-Beta'),
+        ('chrome', 'google-chrome', 'google-chrome'),
+    ]:
+        request = dict(op='startup', kind=kind, executable=executable, profile='Profile 2', urls=urls)
+        directory = Path(home, root, 'Profile 2')
+        sessions = directory / 'Sessions'
+        sessions.mkdir(parents=True)
+        prefs = directory / 'Preferences'
+        prefs.write_text('{}')
+        (sessions / 'Session_9').write_bytes(session)
+        latest = sessions / 'Session_10'
+        latest.write_bytes(single)
+        assert handle(request) == ('resume' if kind == 'brave' else None)
+        prefs.write_text('{"session":{"restore_on_startup":1}}')
+        assert handle(request) == 'resume'
+        assert handle(dict(request, urls=urls[:2])) == 'separate'
+        assert handle(dict(request, urls=urls[::-1])) == 'separate'
+        assert handle(dict(request, profile='Default')) is None
+        prefs.write_text('{"session":{"restore_on_startup":5}}')
+        assert handle(request) is None
+        prefs.write_text('{"session":{"restore_on_startup":1},"profile":{"exit_type":"Crashed"}}')
+        assert handle(request) is None
+        prefs.write_text('{"session":{"restore_on_startup":1}}')
+        latest.write_bytes(single + tab(2, 20, 0, 'https://example.com/other'))
+        assert handle(request) is None
+        latest.write_bytes(b'unknown')
+        assert handle(request) is None
+
+    root = Path(home, '.config/mozilla/firefox')
+    directory = root / 'test.default'
+    directory.mkdir(parents=True)
+    (root / 'profiles.ini').write_text('[Profile0]\nName=work\nPath=test.default\n')
+    prefs = directory / 'prefs.js'
+    path = directory / 'sessionstore.jsonlz4'
+    request = dict(op='startup', kind='firefox', profile='work', urls=urls)
+    prefs.write_text('user_pref("browser.startup.page", 3);\n')
+    assert handle(request) is None
+    path.touch()
+    window = {'tabs': [{'entries': [{'url': url}]} for url in urls]}
+    with patch('specializations.firefox.tabs.read_session', return_value={'windows': [window]}) as read:
+        assert handle(request) == 'resume'
+        read.assert_called_once_with(path)
+        assert handle(dict(request, profile='personal')) is None
+        assert handle(dict(request, urls=urls[::-1])) == 'separate'
+        prefs.write_text('user_pref("browser.startup.page", 1);\n')
+        assert handle(request) is None
 
 print('Browser tab restore tests passed')

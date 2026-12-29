@@ -1,6 +1,7 @@
 """Read the current entries of one regular Chromium-family window for Daycat."""
 
 from collections import defaultdict
+import json
 import os
 from pathlib import Path
 import re
@@ -10,19 +11,24 @@ from ..browser_data import clean_url, match_title
 
 # Chromium components/sessions/core/{session_service_commands,
 # serialized_navigation_entry,command_storage_backend}.cc.
-# Only handle plain version 3. Never open a previous session or the history DB.
+# Only handle plain version 3. Never search old sessions or the history DB.
 HEADER = b'SNSS\x03\0\0\0'
 EPOCH = 11644473600000000  # Windows timestamp epoch to Unix, in microseconds.
 MAX_BYTES = 64 * 1024 * 1024
 
 
-def active_sessions(pid, kind):
+def profile_roots(kind):
     config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
     if kind == 'brave':
-        roots = {config / 'BraveSoftware' / name for name in
-                 ('Brave-Browser', 'Brave-Browser-Beta', 'Brave-Browser-Nightly')}
-    else:
-        roots = {config / name for name in ('google-chrome', 'google-chrome-beta', 'google-chrome-unstable')}
+        root = config / 'BraveSoftware'
+        return {'stable': root / 'Brave-Browser', 'beta': root / 'Brave-Browser-Beta',
+                'nightly': root / 'Brave-Browser-Nightly'}
+    return {'stable': config / 'google-chrome', 'beta': config / 'google-chrome-beta',
+            'unstable': config / 'google-chrome-unstable'}
+
+
+def active_sessions(pid, kind):
+    roots = profile_roots(kind).values()
     sessions = set()
     for fd in Path('/proc', str(int(pid)), 'fd').iterdir():
         try:
@@ -34,6 +40,33 @@ def active_sessions(pid, kind):
                 and re.fullmatch(r'Default|Profile \d+', path.parent.parent.name)):
             sessions.add(path)
     return sessions
+
+
+def startup_tabs(request):
+    """Check only the session the selected profile will reopen on a normal start."""
+    roots = profile_roots(request['kind'])
+    channel = request['executable'].rsplit('-', 1)[-1]
+    if not re.fullmatch(r'Default|Profile \d+', request['profile']):
+        return None
+    directory = roots.get(channel, roots['stable']) / request['profile']
+    prefs = directory / 'Preferences'
+    if not prefs.is_file() or prefs.stat().st_size > MAX_BYTES:
+        return None
+    with prefs.open(encoding='utf-8') as stream:
+        settings = json.load(stream)
+    # Brave defaults to continuing the session. Chrome defaults to a new tab.
+    default = 1 if request['kind'] == 'brave' else 5
+    if (settings.get('session', {}).get('restore_on_startup', default) != 1 or
+            settings.get('profile', {}).get('exit_type') == 'Crashed'):
+        return None
+    sessions = (p for p in (directory / 'Sessions').iterdir() if re.fullmatch(r'Session_\d+', p.name))
+    latest = max(sessions, key=lambda p: int(p.name[8:]), default=None)
+    if not latest or not latest.is_file():
+        return None
+    with latest.open('rb') as stream:
+        # No title or previous ID. Require exactly one window in this session.
+        result = read_tabs(stream, [{}], 0)
+    return result[1] if result else None
 
 
 def url_at(stream, offset):

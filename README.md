@@ -74,7 +74,7 @@ Daycat requests a normal close and respects save prompts. **Save your work first
 
 Want Daycat to restore more of your app’s state? See [Writing a Daycat specialization](extension/specializations/README.md).
 
-Daycat passes saved URLs as launch arguments. Recent tab changes may be missing until the browser saves its session. Firefox requires `liblz4-1`.
+When the browser will restore the same single window, Daycat lets it reopen the tabs once. Otherwise Daycat passes saved URLs as launch arguments. Recent tab changes may be missing until the browser saves its session. Firefox requires `liblz4-1`.
 
 Brave keeps your manual close warning. During a switch, Daycat confirms **Close all tabs?** only when GNOME accessibility (`gir1.2-atspi-2.0`) identifies the marked window and its new prompt.
 
