@@ -27,6 +27,15 @@ export function overlaps(event, start) {
     return event.start < start + STEP && event.end > start;
 }
 
+// Bars and their kittens share the same center, including fractional lanes.
+export function intervalLane(index, count, height, unit, ticksAtTop) {
+    const pitch = Math.min(6.5 * unit, (height * 0.38 + unit) / count);
+    const thickness = Math.max(1, pitch - Math.min(unit, pitch / 3));
+    const top = Math.round(height * 0.44) + index * pitch;
+    const y = ticksAtTop ? height - top - thickness : top;
+    return {y, thickness, center: y + thickness / 2};
+}
+
 // Hit the actual painted lane, including on mirrored or scaled panels. Give
 // thin bars a little vertical tolerance, never extending into the next time.
 export function intervalAt(bars, x, y, unit) {

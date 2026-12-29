@@ -6,7 +6,7 @@ import St from 'gi://St';
 
 import {paintInterval} from './colors.js';
 import {contextTags, intervalContext} from './contexts.js';
-import {STEP, digits, ghostPositions, intervalAt} from './timeline.js';
+import {STEP, digits, ghostPositions, intervalAt, intervalLane} from './timeline.js';
 import {IntervalLabel} from './widgets.js';
 
 const {START: LEFT, CENTER} = Clutter.ActorAlign;
@@ -14,8 +14,11 @@ const HOVER_THICKNESS = 7;
 const KITTY_SCALE = 0.65;
 
 function hitsCat(cat, x, y) {
-    const left = cat.x + cat.translation_x;
-    return cat.visible && x >= left && x < left + cat.width && y >= cat.y && y < cat.y + cat.height;
+    // Both the flip and the fit-to-panel scale pivot around the glyph center.
+    const cx = cat.x + cat.translation_x + cat.width / 2;
+    const cy = cat.y + cat.translation_y + cat.height / 2;
+    return cat.visible && Math.abs(x - cx) <= cat.width * Math.abs(cat.scale_x) / 2 &&
+        Math.abs(y - cy) <= cat.height * cat.scale_y / 2;
 }
 
 // Color emoji have no path to stroke. Expand the rendered glyph's alpha
@@ -87,6 +90,7 @@ export class Ruler {
         });
         settings.connectObject('changed::tick-position', () => {
             this.hover(null);
+            this._layoutCats();
             this._scale.queue_repaint();
         }, this.actor);
 
@@ -101,7 +105,7 @@ export class Ruler {
         this.actor.add_child(this._outline);
         this._ghosts = [];
         this._cat = this._addCat();
-        this.actor.connect('notify::width', () => this._layoutCats());
+        this.actor.connect('notify::allocation', () => this._layoutCats());
     }
 
     _addCat() {
@@ -112,7 +116,7 @@ export class Ruler {
         cat.set_pivot_point(0.5, 0.5);
         cat.scale_x = -1;
         this.actor.add_child(cat);
-        cat.connect('notify::width', () => {
+        cat.connect('notify::allocation', () => {
             this._layoutCats();
             this._scale.queue_repaint();
         });
@@ -186,8 +190,12 @@ export class Ruler {
         this._lanes = range.lanes(intervals);
         this._bars = [];
         if (contexts) {
-            for (const event of this._lanes.flat())
-                event.context = intervalContext(day, event, contexts.multiple);
+            this._lanes.forEach((lane, index) => {
+                for (const event of lane) {
+                    event.lane = index;
+                    event.context = intervalContext(day, event, contexts.multiple);
+                }
+            });
         }
         this._pomodoros = pomodoros;
         this._selected = selection;
@@ -228,23 +236,36 @@ export class Ruler {
     _sizeGhosts() {
         if (!this._catSize)
             return;
-        const small = this._pin?.follow || this._pin?.others;
-        const size = small ? Math.round(this._catSize * KITTY_SCALE) : this._catSize;
+        const size = this._showKittens ? Math.round(this._catSize * KITTY_SCALE) : this._catSize;
         for (const {actor} of this._ghosts)
             actor.style = `font-size: ${size}px;`;
     }
 
+    get _showKittens() {
+        return !!(this._pin?.follow || this._pin?.others);
+    }
+
     _layoutCats() {
         this._moveTimeCat();
-        const {width} = this.actor;
-        if (!this._ghosts.length || width <= 0)
+        const {width, height} = this.actor;
+        if (!this._ghosts.length || width <= 0 || height <= 0)
             return;
         const pixels = (width - this._unit) / this._range.span;
         const xAt = minutes => this._unit / 2 + (minutes - this._range.start) * pixels;
         const bars = this._ghosts.map(({actor, event}) => ({
             left: xAt(event.start), right: xAt(event.end), size: actor.width,
         }));
-        ghostPositions(bars, width).forEach((x, i) => this._ghosts[i].actor.translation_x = x);
+        const ticksAtTop = this._settings.get_string('tick-position') === 'top';
+        ghostPositions(bars, width).forEach((x, i) => {
+            const {actor, event} = this._ghosts[i];
+            const lane = intervalLane(event.lane, this._lanes.length, height, this._unit, ticksAtTop);
+            // Fit an outer kitten without shifting its center off the bar.
+            const scale = this._showKittens && actor.height > 0
+                ? Math.min(1, 2 * Math.min(lane.center, height - lane.center) / actor.height) : 1;
+            actor.set_scale(-scale, scale);
+            actor.translation_x = x;
+            actor.translation_y = this._showKittens ? lane.center - actor.y - actor.height / 2 : 0;
+        });
     }
 
     contextHit(x, y, ctrl, {controls, multiple}) {
@@ -421,20 +442,16 @@ export class Ruler {
                 cr.moveTo(labelX, y);
                 PangoCairo.show_layout(cr, label);
             }
-            this._drawEvents(cr, xAt, yAt, height);
+            this._drawEvents(cr, xAt, height, ticksAtTop);
         } finally {
             cr.$dispose();
         }
     }
 
-    _drawEvents(cr, xAt, yAt, height) {
+    _drawEvents(cr, xAt, height, ticksAtTop) {
         const unit = this._unit;
-        const top = Math.round(height * 0.44);
-        // Keep the half pixel at 1×. Only the gaps between bars take space.
-        const pitch = Math.min(6.5 * unit, (height * 0.38 + unit) / this._lanes.length);
-        const thickness = Math.max(1, pitch - Math.min(unit, pitch / 3));
         this._lanes.forEach((lane, index) => {
-            const y = yAt(top + index * pitch, thickness);
+            const {y, thickness} = intervalLane(index, this._lanes.length, height, unit, ticksAtTop);
             for (const event of lane) {
                 const {start, end} = event;
                 const x = xAt(start);
