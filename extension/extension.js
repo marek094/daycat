@@ -24,7 +24,7 @@ export default class Daycat extends Extension {
         const {menu} = this._button;
         // Shell can deliver a final leave after destroying the ruler.
         this._button.connectObject('motion-event', (_actor, event) => {
-            this._ruler.hover(this._hit(event));
+            this._ruler.hover(this._hit(event), this._contexts);
             return Clutter.EVENT_PROPAGATE;
         }, 'leave-event', () => {
             this._ruler.hover(null);
@@ -92,7 +92,10 @@ export default class Daycat extends Extension {
     _hit(event) {
         if (!event || event.type() === Clutter.EventType.KEY_PRESS)
             return null;
-        const [x, y] = event.get_coords();
+        return this._hitAt(...event.get_coords(), event.get_state());
+    }
+
+    _hitAt(x, y, state) {
         const ruler = this._ruler.actor;
         const [ok, localX, localY] = ruler.transform_stage_point(x, y);
         if (!ok || localY < 0 || localY >= ruler.height || localX < 0 || localX >= ruler.width)
@@ -100,7 +103,7 @@ export default class Daycat extends Extension {
         const length = ruler.width - this._fit.theme.scale_factor;
         const slot = this._range.slotAt(Math.min(localX, length), length);
         const launch = this._contexts && !this._button.menu.isOpen &&
-            !(event.get_state() & Clutter.ModifierType.SHIFT_MASK);
+            !(state & Clutter.ModifierType.SHIFT_MASK);
         const resume = launch && this._contexts.pinned && this._ruler.timeCatAt(localX, localY);
         return {slot, resume, bar: launch ? this._ruler.barAt(localX, localY) : null};
     }
@@ -122,6 +125,10 @@ export default class Daycat extends Extension {
         } else if (changed) {
             this._updateContext();
         }
+        // A stationary pointer can outlast the event, or the cat can move
+        // underneath it. Reuse the clock instead of running a hover timer.
+        if (this._button.hover && !this._button.menu.isOpen)
+            this._ruler.hover(this._hitAt(...global.get_pointer()), this._contexts, true);
     }
 
     async _syncContexts(settings) {

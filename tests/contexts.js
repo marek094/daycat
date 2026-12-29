@@ -72,6 +72,34 @@ equal(selection.current, work);
 selection.choose(NO_CONTEXT);
 equal(selection.target, NO_CONTEXT);
 
+// Labels follow the selected occurrence, including overlapping events and
+// repeated tags. The time cat names the destination even while pinned.
+const hints = new ContextSelection();
+const lesson = {id: 'lesson', text: 'Teaching: Review', start: 840, end: 930};
+const call = {id: 'call', text: 'Team: Call', start: 855, end: 870};
+const later = {...lesson, id: 'later', start: 990, end: 1020};
+const schedule = [lesson, call, later];
+const hint = (event, count = 0) => hints.intervalLabel(intervalContext(day, event), event, count);
+hints.update(schedule, 847);
+equal(hint(lesson), 'Teaching · Active');
+equal(hint(later), 'Teaching · 16:30–17:00');
+hints.update(schedule, 855);
+equal(hint(call), 'Team · Active');
+equal(hint(lesson), 'Teaching · 14:00–15:30');
+equal(hint(lesson, 1), 'Teaching · 14:00–15:30 · Reopen 1 window');
+equal(hint(lesson, 3), 'Teaching · 14:00–15:30 · Reopen 3 windows');
+hints.choose(intervalContext(day, later));
+equal(hint(later), 'Teaching · Pinned');
+equal(hint(lesson), 'Teaching · 14:00–15:30');
+equal(hint(call), 'Team · 14:15–14:30');
+equal(hints.resumeLabel, 'Team · Resume calendar');
+hints.update(schedule, 930);
+equal(hints.resumeLabel, 'Resume calendar');
+hints.choose({key: 'team', label: 'Team'});
+equal(hint(call), 'Team · Pinned');
+hints.choose(NO_CONTEXT);
+equal(hint(call), 'Team · 14:15–14:30');
+
 function document(sequence) {
     return {
         title: 'Paper.pdf',

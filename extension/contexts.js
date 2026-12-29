@@ -1,6 +1,7 @@
 import GLib from 'gi://GLib';
 
 import {eventTagLabel} from './colors.js';
+import {time} from './timeline.js';
 
 // Window membership uses the tag alone. The extra marker only locates the
 // clicked bar, even when today's calendar repeats the same tag. Keep the
@@ -34,7 +35,8 @@ export function currentContext(events, minute) {
     }
     if (!active)
         return null;
-    return {key: label.toLowerCase(), label};
+    // The same tag can occur several times today. Only one bar is active.
+    return {key: label.toLowerCase(), label, eventId: active.id};
 }
 
 // Both a gap and an explicit "No context" have a plain overview. Only the
@@ -60,6 +62,23 @@ export class ContextSelection {
 
     update(events, minute) {
         this.calendar = currentContext(events, minute);
+    }
+
+    get resumeLabel() {
+        return this.calendar ? `${this.calendar.label} · Resume calendar` : 'Resume calendar';
+    }
+
+    intervalLabel(context, event, reopen = 0) {
+        const {key, label, marker} = context;
+        const pinned = this.manual?.marker ? marker === this.manual.marker : key === this.manual?.key;
+        if (pinned)
+            return `${label} · Pinned`;
+        if (!this.manual && this.calendar && this.calendar.eventId === event.id)
+            return `${label} · Active`;
+
+        const range = `${time(event.start)}–${time(event.end)}`;
+        const windows = reopen ? ` · Reopen ${reopen} ${reopen === 1 ? 'window' : 'windows'}` : '';
+        return `${label} · ${range}${windows}`;
     }
 }
 

@@ -181,6 +181,17 @@ export class WindowContexts {
         return !!this._selection.manual?.key;
     }
 
+    get resumeLabel() {
+        return this._selection.resumeLabel;
+    }
+
+    intervalLabel(bar, clickable) {
+        // The ruler clips bars at its edges. Show the original calendar times.
+        const event = this._agenda.events.find(item => item.id === bar.id) ?? bar;
+        const count = clickable ? this._switcher.reopenCount(bar.context.key) : 0;
+        return this._selection.intervalLabel(bar.context, event, count);
+    }
+
     choose(tag) {
         if (this._selection.ending)
             return;

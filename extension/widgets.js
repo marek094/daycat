@@ -1,5 +1,6 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -22,6 +23,8 @@ export class IntervalLabel {
             style_class: 'dash-label', visible: false, reactive: false,
             style: 'max-width: 22em;',
         });
+        // Keep the time or action at the end of long context names visible.
+        label.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
         Main.layoutManager.addChrome(label);
         ruler.connectObject('destroy', () => label.destroy(), 'notify::mapped', () => {
             if (!ruler.mapped)

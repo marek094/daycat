@@ -26,6 +26,18 @@ export class WindowSwitcher {
             yield record.tags;
     }
 
+    // Count only launches a switch would request. Shared live windows stay open.
+    reopenCount(key) {
+        if (!this._missing.size || key === this._target?.key || this._backend.ready === false)
+            return 0;
+        let count = 0;
+        for (const record of this._missing) {
+            if (!record.queued && record.tags.has(key))
+                count++;
+        }
+        return count;
+    }
+
     get empty() {
         return !this._live.size && !this._missing.size;
     }

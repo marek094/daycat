@@ -56,7 +56,7 @@ export class Ruler {
         settings.connectObject('changed::tick-position', () => {
             this.hover(null);
             this._scale.queue_repaint();
-        }, this.actor);
+        }, 'changed::click-contexts', () => this.hover(null), this.actor);
 
         this._cat = this._addCat();
         this._ghost = this._addCat();
@@ -174,13 +174,24 @@ export class Ruler {
         return null;
     }
 
-    hover(hit) {
-        const bar = hit?.bar;
-        const context = bar?.event.context;
-        const marker = context?.marker;
-        const slot = marker ? null : hit?.slot;
-        if (this._hovered === slot && this._hoverMarker === marker)
+    hover(hit, contexts, refresh = false) {
+        const clickable = hit && this._settings.get_boolean('click-contexts');
+        const resume = !!(clickable && hit.resume);
+        const bar = resume ? null : hit?.bar;
+        const marker = bar?.event.context?.marker;
+        const slot = marker || resume ? null : hit?.slot;
+        const changed = this._hovered !== slot || this._hoverMarker !== marker || this._hoverResume !== resume;
+        if (!changed && !refresh)
             return;
+        if (resume)
+            this._tooltip.show(contexts.resumeLabel, this._now.progress);
+        else if (marker)
+            this._tooltip.show(contexts.intervalLabel(bar.event, clickable), this._midpoint(bar.event));
+        else
+            this._tooltip.hide();
+        if (!changed)
+            return;
+
         if (marker) {
             // The theme paints its inset hover shadow inside a transparent border.
             const node = this._highlight.get_theme_node();
@@ -200,15 +211,14 @@ export class Ruler {
             this._hoverLine.set_size(bar.width, Math.ceil(bar.y + bar.height) - Math.floor(bar.y));
             this._hoverLine.show();
             this._hoverLine.queue_repaint();
-            this._tooltip.show(context.label, this._midpoint(bar.event));
         } else if (this._hoverMarker) {
             this._hoverBar = null;
             this._hoverLine.hide();
             this._highlight.remove_style_pseudo_class('hover');
-            this._tooltip.hide();
         }
         this._hovered = slot;
         this._hoverMarker = marker;
+        this._hoverResume = resume;
         this._scale.queue_repaint();
     }
 

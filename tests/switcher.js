@@ -76,7 +76,7 @@ function fixture() {
 }
 
 {
-    const {switcher, marks, makeWindow, closes, opens, errors} = fixture();
+    const {backend, switcher, marks, makeWindow, closes, opens, errors} = fixture();
     const shared = makeWindow(a, b);
     const outgoing = makeWindow(a, c);
     const unmarked = makeWindow(a);
@@ -94,8 +94,14 @@ function fixture() {
     check(closes.length === 1 && closes[0] === outgoing, 'Close only eligible marked windows');
     check(marks.members(b.key).has(shared) && marks.members(b.key).has(incoming), 'Keep all incoming windows');
     check(marks.choices(null, b, []).some(tag => tag.key === c.key), 'Keep missing tags selectable');
+    check(switcher.reopenCount(a.key) === 1 && switcher.reopenCount(b.key) === 0,
+        'Preview only missing windows, excluding live and shared ones');
+    backend.ready = false;
+    check(!switcher.reopenCount(a.key), 'No launch preview while WindowKeep is unavailable');
+    backend.ready = true;
     switcher.switchTo({...b});
     switcher.switchTo(c);
+    check(!switcher.reopenCount(a.key), 'Do not count a window already queued for launch');
     await flush();
     check(opens.length === 1 && opens[0].workspace === 7, 'Use the most recent snapshot');
     check(marks.has(opens[0], a.key) && marks.has(opens[0], c.key), 'Rebind all tags');
