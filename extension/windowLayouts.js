@@ -1,3 +1,4 @@
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -6,7 +7,7 @@ import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {io, readLine} from './io.js';
-import {WINDOWKEEP, windowKeepAvailable} from './windowkeep.js';
+import {queueWindowMatch, WINDOWKEEP, windowKeepAvailable} from './windowkeep.js';
 import {browserFrame, correctFrame, rememberFrame} from './windowGeometry.js';
 import {loadAssistant, placementProfile, planTile, tilePartners} from './tiling.js';
 import {appKind, encodeApplication, isBrowser} from './windowProtocols.js';
@@ -128,7 +129,7 @@ function addTerminalTabs(window, tabs, cancel) {
 // Check the enabled WindowKeep version both before closing and on return.
 async function restoreManager(extension) {
     const {RestoreManager} = await import(extension.dir.get_child('restore.js').get_uri());
-    const methods = ['start', 'prepareWorkspaces', 'watch', 'place', 'finish', 'destroy'];
+    const methods = ['start', 'prepareWorkspaces', 'watch', 'advance', 'place', 'finish', 'destroy'];
     return methods.every(name => typeof RestoreManager?.prototype[name] === 'function')
         ? RestoreManager : null;
 }
@@ -527,6 +528,13 @@ export class WindowLayouts {
                 op.launched.add(saved.id); // Daycat issues exactly one launch below.
             }
 
+            advance(op) {
+                if (op.pending.length && op.candidates.size)
+                    queueWindowMatch(op, () => super.advance(op));
+                else
+                    super.advance(op);
+            }
+
             watch(op, window) {
                 if (op.state === 'preparing' || op.existing.has(window))
                     return;
@@ -590,6 +598,16 @@ export class WindowLayouts {
                 if (tile)
                     item = {...item, absolute: {...item.absolute, [key]: tile.frame}};
                 super.place(op, window, item);
+                // Wayland clients can stop drawing on hidden workspaces before
+                // acknowledging their final resize. A mapped, invisible clone
+                // keeps frames flowing only until this window finishes restoring.
+                if (workspace !== global.workspace_manager.get_active_workspace() &&
+                    !op.placements.get(window)?.settled && !saved.sticky) {
+                    this._preview = new Clutter.Clone({
+                        source: window.get_compositor_private(), width: 1, height: 1, opacity: 0,
+                    });
+                    Main.uiGroup.insert_child_at_index(this._preview, 0);
+                }
                 if (tile?.apply) {
                     tile.apply(window, layouts._marked, original).catch(error =>
                         console.warn('Daycat restored tile geometry only', error));
@@ -610,6 +628,8 @@ export class WindowLayouts {
             }
 
             finish(state, warning) {
+                this._preview?.destroy();
+                this._preview = null;
                 // A background context change must not switch the user's workspace.
                 if (this.operation)
                     this.operation.profile.activeWorkspace = global.workspace_manager.get_active_workspace_index();

@@ -1,10 +1,36 @@
+import GLib from 'gi://GLib';
+
 import {browserFrame, correctFrame, rememberFrame} from '../extension/windowGeometry.js';
 import {linkTiles, placementProfile, planTile, tileBounds, tilePartners} from '../extension/tiling.js';
+import {queueWindowMatch} from '../extension/windowkeep.js';
 
 function check(value, message) {
     if (!value)
         throw new Error(message);
 }
+
+// Mutter finishes showing a newly mapped window after emitting its signals.
+// A synchronous change_workspace here would leave it on the wrong desktop.
+const op = {sources: new Set()};
+let shown = false;
+let placements = 0;
+const place = () => {
+    placements++;
+    shown = false;
+};
+queueWindowMatch(op, place);
+queueWindowMatch(op, place);
+shown = true;
+check(!placements && op.sources.size === 1, 'Wait for mapping and coalesce the candidate signals');
+const cancelled = {sources: new Set()};
+queueWindowMatch(cancelled, place);
+for (const source of cancelled.sources)
+    GLib.Source.remove(source); // WindowKeep finish()
+await new Promise(resolve => GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+    resolve();
+    return GLib.SOURCE_REMOVE;
+}));
+check(placements === 1 && !shown && !op.sources.size, 'Only the live restore places its window after mapping');
 
 // The right edge of this window is on the other side of a monitor boundary.
 const original = {x: 1180, y: 186, width: 934, height: 658};

@@ -1,6 +1,22 @@
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 
 export const WINDOWKEEP = 'windowkeep@rithakith.github.io';
+
+// Mutter can emit notify::mapped halfway through showing a window. Moving it
+// then updates its workspace but leaves it visible on the current desktop.
+// Coalesce candidate signals and let WindowKeep cancel the idle on finish.
+export function queueWindowMatch(op, advance) {
+    if (op.advancing || op.daycatIdle)
+        return;
+    op.daycatIdle = GLib.idle_add(GLib.PRIORITY_HIGH_IDLE, () => {
+        op.sources.delete(op.daycatIdle);
+        op.daycatIdle = 0;
+        advance();
+        return GLib.SOURCE_REMOVE;
+    });
+    op.sources.add(op.daycatIdle);
+}
 
 // GNOME doesn't discover a local install until the next login. Only handle
 // WindowKeep if the user has already enabled it. Never change extension settings.
