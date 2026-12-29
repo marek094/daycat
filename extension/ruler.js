@@ -10,6 +10,11 @@ import {IntervalLabel} from './widgets.js';
 
 const {START: LEFT, CENTER} = Clutter.ActorAlign;
 
+function hitsCat(cat, x, y) {
+    const left = cat.x + cat.translation_x;
+    return cat.visible && x >= left && x < left + cat.width && y >= cat.y && y < cat.y + cat.height;
+}
+
 // The cat moves at subpixel resolution independently of the painted scale.
 export class Ruler {
     constructor(settings) {
@@ -154,15 +159,17 @@ export class Ruler {
         this._move();
     }
 
+    timeCatAt(x, y) {
+        return hitsCat(this._cat, x, y);
+    }
+
     barAt(x, y) {
         const bar = intervalAt(this._bars, x, y, this._unit);
         if (bar)
             return bar;
         // The ghost itself is a larger return target. Give stacked bars
         // priority so a second interval underneath it is still reachable.
-        if (this._marked && x >= this._ghost.translation_x &&
-            x < this._ghost.translation_x + this._ghost.width &&
-            Math.abs(y - this.actor.height / 2) <= this._ghost.height / 2)
+        if (hitsCat(this._ghost, x, y))
             return this._bars.find(item => item.event === this._marked);
         return null;
     }

@@ -177,6 +177,10 @@ export class WindowContexts {
         this._applyContext();
     }
 
+    get pinned() {
+        return !!this._selection.manual?.key;
+    }
+
     choose(tag) {
         if (this._selection.ending)
             return;

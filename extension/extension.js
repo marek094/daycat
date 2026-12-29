@@ -40,11 +40,13 @@ export default class Daycat extends Extension {
             // Keep interval labels available even when clicks always open the agenda.
             if (!settings.get_boolean('click-contexts'))
                 return Clutter.EVENT_PROPAGATE;
-            const context = this._hit(event)?.bar?.event.context;
-            if (!context)
+            const hit = this._hit(event);
+            const context = hit?.bar?.event.context;
+            if (!hit?.resume && !context)
                 return Clutter.EVENT_PROPAGATE;
             this._ruler.hover(null);
-            this._contexts.choose(context);
+            // The time cat takes priority over any interval painted underneath.
+            this._contexts.choose(hit.resume ? null : context);
             return Clutter.EVENT_STOP;
         });
 
@@ -99,7 +101,8 @@ export default class Daycat extends Extension {
         const slot = this._range.slotAt(Math.min(localX, length), length);
         const launch = this._contexts && !this._button.menu.isOpen &&
             !(event.get_state() & Clutter.ModifierType.SHIFT_MASK);
-        return {slot, bar: launch ? this._ruler.barAt(localX, localY) : null};
+        const resume = launch && this._contexts.pinned && this._ruler.timeCatAt(localX, localY);
+        return {slot, resume, bar: launch ? this._ruler.barAt(localX, localY) : null};
     }
 
     _tick() {

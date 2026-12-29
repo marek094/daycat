@@ -55,6 +55,17 @@ selection.choose(evening);
 equal(selection.current, evening);
 selection.choose(evening);
 equal(selection.current, study); // Follow the current event, not the one at click time.
+// The time cat resumes the live calendar even when the pinned tag came
+// from the overview or the calendar has reached a gap.
+selection.choose(work);
+selection.update(events, 565);
+selection.choose(null);
+equal(selection.current, sport);
+selection.choose(evening);
+selection.update(events, 590);
+selection.choose(null);
+equal(selection.manual, null);
+equal(selection.current, null);
 selection.choose(morning);
 selection.choose(work);
 equal(selection.current, work);
