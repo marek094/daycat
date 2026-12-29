@@ -1,4 +1,19 @@
+import GLib from 'gi://GLib';
+
 import {eventTagLabel} from './colors.js';
+
+// Window membership uses the tag alone. The extra marker only locates the
+// clicked bar, even when today's calendar repeats the same tag. Keep the
+// calendar UID and title out of the window checkpoint.
+export function intervalContext(day, event) {
+    const label = eventTagLabel(event);
+    if (!event.id || !label)
+        return null;
+    const key = label.toLowerCase();
+    const marker = GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256,
+        JSON.stringify([day, event.id, key]), -1);
+    return {key, label, marker};
+}
 
 // Contexts follow the actual event times, including minutes between ruler stops.
 // Prefer the most recent start, then the shorter event for simultaneous starts.
@@ -37,6 +52,10 @@ export class ContextSelection {
 
     get target() {
         return this.ending ? NO_CONTEXT : this.manual ?? this.calendar;
+    }
+
+    choose(tag) {
+        this.manual = tag?.marker && tag.marker === this.manual?.marker ? null : tag;
     }
 
     update(events, minute) {

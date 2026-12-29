@@ -9,6 +9,14 @@
     box-shadow: none;
 }
 
+#panel .panel-button.daycat-interval {
+    border-radius: 999px;
+}
+
+#panel .panel-button.daycat-interval:hover {
+    box-shadow: inset 0 0 0 100px rgba(255, 255, 255, 0.40);
+}
+
 .daycat-cat {
     font-family: "Noto Color Emoji";
     font-size: 26px;

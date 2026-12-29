@@ -7,10 +7,11 @@ A daily timeline for the GNOME Shell top bar.
 ## Features
 
 - A cat tracks your chosen hours (default 07:00–22:00).
-- Click in 15-minute steps or type exact times (`09:07` or `0907`).
+- Click a time to schedule in 15-minute steps or type exact times (`09:07` or `0907`).
 - Place five-minute ticks at the top or bottom under **⚙ → Tick position**.
 - GNOME Calendar events sync live and stack when they overlap. A same-day restart shows the last ruler while Calendar loads.
 - Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).
+- Hover a tagged interval to see its context name. Click to reopen its windows. Click the ghost cat to resume **Follow calendar**.
 - Press **Super** and use **🐈** beside Search to pick a context, **No context** or **Follow calendar**. The background matches the active tag.
 - Hover a window and click **🐈** beside **×** to mark it. Use **▾** for multiple tags from the last 30 days.
 - With WindowKeep, reopen marked windows at login and when a tagged event starts. [Context guide](#window-contexts-guide) · [Supported apps](#supported-apps-for-context-saving)
@@ -155,6 +156,8 @@ If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out 
 
 ### How contexts work
 
+- **On the ruler**, click a highlighted bar to pin its tag. The ghost cat marks that interval while the dimmer cat keeps time. Click the same bar again to resume **Follow calendar**. **Shift-click** opens the agenda instead.
+- **Repeated tags** share one set of marked windows across days. Only the clicked interval gets the ghost.
 - **Login** restores your last choice. A pinned tag reopens its windows immediately. **No context** keeps marked windows closed. **Follow calendar** checks which event is active now.
 - **Switching** keeps shared and unmarked windows open. Calendar gaps leave open windows alone. Choose **Follow calendar** to resume automatic switching.
 - **Closing a window yourself** removes its active mark. Other marks survive. Context switches, logout, reboot and power-off preserve marks.

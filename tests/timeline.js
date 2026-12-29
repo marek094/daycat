@@ -1,7 +1,7 @@
 import GLib from 'gi://GLib';
 
 import {PALETTES, colorEvents, eventTag} from '../extension/colors.js';
-import {FULL_DAY, STEP, TimeRange, dayKey, digits, overlaps, panelPadding, parseTime, time} from '../extension/timeline.js';
+import {FULL_DAY, STEP, TimeRange, dayKey, digits, intervalAt, overlaps, panelPadding, parseTime, time} from '../extension/timeline.js';
 
 const ruler = new TimeRange(7, 22);
 
@@ -94,6 +94,26 @@ equal(ruler.lanes(events), [
     [events[2]],
 ]);
 equal(ruler.lanes([]), []);
+
+// Hit the painted strip in both tick orientations, even when an untagged
+// appointment sits directly above a launcher. Never spill into its neighbor.
+for (const unit of [1, 2]) {
+    for (const flip of [false, true]) {
+        const row = i => (flip ? 12 - i * 6 : 14 + i * 6) * unit;
+        const bars = [
+            {event: 'first', x: 0, y: row(0), width: 40, height: 5 * unit},
+            {event: 'next', x: 40, y: row(0), width: 1, height: 5 * unit},
+            {event: 'untagged', x: 12, y: row(1), width: 20, height: 5 * unit},
+        ];
+        equal(intervalAt(bars, 20, row(0) + 2 * unit, unit), bars[0]);
+        equal(intervalAt(bars, 20, row(1) + 2 * unit, unit), bars[2]);
+        equal(intervalAt(bars, 0, row(0) - unit, unit), bars[0]);
+        equal(intervalAt(bars, 39.9, row(0), unit), bars[0]);
+        equal(intervalAt(bars, 40, row(0), unit), bars[1]);
+        equal(intervalAt(bars, 41, row(0), unit), null);
+        equal(intervalAt(bars, 20, 0, unit), null);
+    }
+}
 
 // Overlapping events without tags get distinct colors while space permits.
 const meetings = ['a', 'g', 'm', 's'].map((id, i) => ({

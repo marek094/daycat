@@ -80,11 +80,12 @@ export async function loadContexts() {
 }
 
 export class WindowContexts {
-    constructor(agenda, paused, dir, store) {
+    constructor(agenda, paused, dir, store, showMarker) {
         // Give context-only signal connections their own lifetime. Turning
         // contexts off must leave the panel button and its calendar intact.
         const owner = this._owner = new Clutter.Actor();
         this._agenda = agenda;
+        this._showMarker = showMarker;
         this._store = store;
         this._deferred = paused?.deferred ?? [];
         this._selection = new ContextSelection();
@@ -176,8 +177,17 @@ export class WindowContexts {
         this._applyContext();
     }
 
+    choose(tag) {
+        if (this._selection.ending)
+            return;
+        this._selection.choose(tag);
+        this._save();
+        this._applyContext();
+    }
+
     _applyContext() {
         this._switcher.switchTo(this._selection.target, this._selection.ending);
+        this._showMarker(this._selection.target?.marker ?? null);
         this._picker?.update();
         const context = this._selection.current;
         if (context?.label === this._context?.label && this._palette === this._agenda.palette)
@@ -204,11 +214,8 @@ export class WindowContexts {
         if (!Main.overview.visible)
             return;
 
-        this._picker ??= new ContextPicker(this._owner, this._selection, this._marks, this._agenda, tag => {
-            this._selection.manual = tag;
-            this._save();
-            this._applyContext();
-        }, this._store, name => this._recover(name));
+        this._picker ??= new ContextPicker(this._owner, this._selection, this._marks, this._agenda,
+            tag => this.choose(tag), this._store, name => this._recover(name));
 
         if (this._context && !this._tints.length) {
             const gradient = tagGradient(this._context.key, this._palette);

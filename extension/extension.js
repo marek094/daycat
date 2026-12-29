@@ -20,23 +20,37 @@ export default class Daycat extends Extension {
         const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
         this._ruler = new Ruler(settings);
         this._button.add_child(this._ruler.actor);
-        this._button.connect('motion-event', (_actor, event) => {
-            this._ruler.hover(this._slotAt(event));
+        const {menu} = this._button;
+        // Shell can deliver a final leave after destroying the ruler.
+        this._button.connectObject('motion-event', (_actor, event) => {
+            this._ruler.hover(this._hit(event));
             return Clutter.EVENT_PROPAGATE;
-        });
-        this._button.connect('leave-event', () => {
+        }, 'leave-event', () => {
             this._ruler.hover(null);
             return Clutter.EVENT_PROPAGATE;
+        }, this._ruler.actor);
+
+        // Consume a context click before PanelMenu's own click gesture can
+        // open the agenda. Shift and an already-open agenda keep time editing.
+        this._button.connect('captured-event', (_actor, event) => {
+            if (event.type() !== Clutter.EventType.TOUCH_BEGIN &&
+                !(event.type() === Clutter.EventType.BUTTON_PRESS && event.get_button() === 1))
+                return Clutter.EVENT_PROPAGATE;
+            const context = this._hit(event)?.bar?.event.context;
+            if (!context)
+                return Clutter.EVENT_PROPAGATE;
+            this._ruler.hover(null);
+            this._contexts.choose(context);
+            return Clutter.EVENT_STOP;
         });
 
-        const {menu} = this._button;
         this._agenda = new Agenda(menu, this.dir, () => this._refresh(), this.uuid);
         // Capture a new quarter before the menu manager handles outside clicks.
         menu.actor.connect('captured-event', (_actor, event) => {
             if (event.type() === Clutter.EventType.BUTTON_PRESS ||
                 event.type() === Clutter.EventType.TOUCH_BEGIN) {
-                const slot = this._slotAt(event);
-                if (slot !== null && slot !== this._agenda.start) {
+                const slot = this._hit(event)?.slot;
+                if (slot != null && slot !== this._agenda.start) {
                     this._agenda.select(slot, true);
                     return Clutter.EVENT_STOP;
                 }
@@ -61,14 +75,15 @@ export default class Daycat extends Extension {
         syncContexts();
         // Wait for the panel menu manager to grab the keyboard before focusing.
         menu.connect('open-state-changed', (_menu, open) => {
+            this._ruler.hover(null);
             if (open)
-                this._agenda.open(this._slotAt(Clutter.get_current_event()) ?? this._currentSlot);
+                this._agenda.open(this._hit(Clutter.get_current_event())?.slot ?? this._currentSlot);
             else
                 this._agenda.close();
         });
     }
 
-    _slotAt(event) {
+    _hit(event) {
         if (!event || event.type() === Clutter.EventType.KEY_PRESS)
             return null;
         const [x, y] = event.get_coords();
@@ -77,7 +92,10 @@ export default class Daycat extends Extension {
         if (!ok || localY < 0 || localY >= ruler.height || localX < 0 || localX >= ruler.width)
             return null;
         const length = ruler.width - this._fit.theme.scale_factor;
-        return this._range.slotAt(Math.min(localX, length), length);
+        const slot = this._range.slotAt(Math.min(localX, length), length);
+        const launch = this._contexts && !this._button.menu.isOpen &&
+            !(event.get_state() & Clutter.ModifierType.SHIFT_MASK);
+        return {slot, bar: launch ? this._ruler.barAt(localX, localY) : null};
     }
 
     _tick() {
@@ -105,6 +123,8 @@ export default class Daycat extends Extension {
                 this._pausedContexts = this._contexts.snapshot();
                 this._contexts.destroy();
                 this._contexts = null;
+                this._ruler.setMarker(null);
+                this._ruler.hover(null);
                 this._today = null;
             }
             return;
@@ -116,7 +136,8 @@ export default class Daycat extends Extension {
         const {store, snapshot} = await loadContexts();
         if (button !== this._button || !settings.get_boolean('enable-contexts') || this._contexts)
             return;
-        this._contexts = new WindowContexts(this._agenda, this._pausedContexts ?? snapshot, this.dir, store);
+        this._contexts = new WindowContexts(this._agenda, this._pausedContexts ?? snapshot, this.dir, store,
+            marker => this._ruler.setMarker(marker));
         this._pausedContexts = null;
         this._updateContext();
     }

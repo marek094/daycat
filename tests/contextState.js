@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 
 import {decodeSession, encodeSession} from '../extension/contextState.js';
 import {ContextStore, shellSession} from '../extension/contextStore.js';
-import {NO_CONTEXT} from '../extension/contexts.js';
+import {intervalContext, NO_CONTEXT} from '../extension/contexts.js';
 import {decodeApplication, encodeApplication} from '../extension/windowProtocols.js';
 
 function check(value, message) {
@@ -64,7 +64,7 @@ function record([appId, content]) {
     return {id: GLib.uuid_string_random(), tags: new Map([['work', 'Work'], ['study', 'Study']]), profile};
 }
 
-const manual = {key: 'work', label: 'Work'};
+const manual = intervalContext('2026-12-29', {id: 'private-uid', text: 'Work: Secret meeting'});
 const snapshot = {
     manual,
     windows: {
@@ -81,6 +81,12 @@ snapshot.windows.missing[0].profile.windows[0].tiling = split;
 const raw = encodeSession(session, snapshot);
 check(!raw.includes('Private title'), 'Omit titles');
 const decoded = decodeSession(session, raw);
+check(decoded.manual.marker === manual.marker && !raw.includes('private-uid') && !raw.includes('Secret meeting'),
+    'Save the clicked occurrence without its title or calendar ID');
+const invalidMarker = JSON.parse(raw);
+invalidMarker.manual.marker = 'invalid';
+check(!decodeSession(session, JSON.stringify(invalidMarker)).manual.marker,
+    'A damaged marker cannot prevent recovery of a pinned tag');
 check(JSON.stringify(decoded.windows.missing[0].profile.windows[0].tiling) === JSON.stringify(split),
     'Tiling and the logical ID of its partner survive persistence');
 for (const bad of [{version: 2}, {rect: {...split.rect, width: 4}}, {partners: [55]}]) {
@@ -141,6 +147,7 @@ try {
     check((await next.startup()).manual.key === 'work', 'Read after immediate disable');
     const login = await store(other).startup();
     check(login.inherited && login.manual.key === 'work' && login.manual.label === 'Work' &&
+        login.manual.marker === manual.marker &&
         login.windows.target === null && !login.windows.live.size,
         'Restore the chosen tag on a new login without stale live window identities');
     check(login.windows.missing.length === snapshot.windows.missing.length + 1 &&

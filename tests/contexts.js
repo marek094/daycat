@@ -1,6 +1,6 @@
 import Gio from 'gi://Gio';
 
-import {ContextSelection, currentContext, WindowMarks} from '../extension/contexts.js';
+import {ContextSelection, currentContext, intervalContext, NO_CONTEXT, WindowMarks} from '../extension/contexts.js';
 import {saveMarkedWindows, windowKeepAvailable} from '../extension/windowkeep.js';
 
 function equal(actual, expected) {
@@ -35,6 +35,31 @@ selection.manual = null;
 equal(selection.current, study);
 selection.update(events, 590);
 equal(selection.current, null);
+
+const day = '2026-12-29';
+const research = {id: 'first', text: 'HomInd: Deep Research'};
+const morning = intervalContext(day, research);
+const evening = intervalContext(day, {id: 'second', text: 'Planning', category: 'HOMIND'});
+equal(morning.key, 'homind');
+equal(evening.key, morning.key);
+equal(evening.marker === morning.marker, false);
+equal(intervalContext(day, {...research, start: 850, text: 'HomInd: Revised'}), morning);
+equal(intervalContext(day, {...research, category: 'Other'}).marker === morning.marker, false);
+equal(intervalContext('2026-12-30', research).marker === morning.marker, false);
+equal(intervalContext(day, {start: 540, end: 600}), null); // Startup preview
+equal(intervalContext(day, {id: 'plain', text: 'Untitled'}), null);
+selection.choose(morning);
+selection.update(events, 560);
+equal(selection.current, morning);
+selection.choose(evening);
+equal(selection.current, evening);
+selection.choose(evening);
+equal(selection.current, study); // Follow the current event, not the one at click time.
+selection.choose(morning);
+selection.choose(work);
+equal(selection.current, work);
+selection.choose(NO_CONTEXT);
+equal(selection.target, NO_CONTEXT);
 
 function document(sequence) {
     return {

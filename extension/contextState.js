@@ -82,6 +82,8 @@ export function decodeSession(session, text) {
         (data.target === null || typeof data.target === 'string'));
     const manual = data.manual === null ? null : data.manual.key === '' ? NO_CONTEXT :
         tag(data.manual.key, data.manual.label);
+    if (manual?.key && typeof data.manual.marker === 'string' && /^[a-f0-9]{64}$/.test(data.manual.marker))
+        manual.marker = data.manual.marker;
     const live = new Map();
     const missing = [];
     const deferred = [];
