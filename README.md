@@ -184,7 +184,7 @@ The ruler controls below are available at **Levels 2 and 3**. At Level 1, use **
 
 ![The orange cat is outlined on hover. Clicking it will resume Teaching.](docs/contexts/resume.png)
 
-When you pin a tag from **Super → 🐈**, the ghost appears on the nearest matching interval visible today. If there’s no match, only the faded orange cat appears. You can still click it to resume the calendar.
+When you pin a tag from **Super → 🐈**, the ghost appears on the nearest matching interval visible today. If there’s no match or you choose **No context**, only the faded orange cat appears. Click it to resume the calendar.
 
 **Shift-click** opens the agenda. Drag off a cat or interval before releasing to cancel a switch.
 
