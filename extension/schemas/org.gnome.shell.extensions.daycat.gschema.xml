@@ -45,6 +45,17 @@
       <default>true</default>
       <summary>Show live and recorded sessions from GNOME Pomodoro</summary>
     </key>
+    <key name="usage-level" type="i">
+      <range min="0" max="3"/>
+      <default>2</default>
+      <summary>Usage level</summary>
+      <description>0 shows the indicator, 1 adds window contexts, 2 adds indicator controls, and 3 supports multiple active contexts.</description>
+    </key>
+    <!-- Kept to read preferences from versions with separate switches. -->
+    <key name="usage-level-migrated" type="b">
+      <default>false</default>
+      <summary>Legacy context switches have been imported</summary>
+    </key>
     <key name="enable-contexts" type="b">
       <default>true</default>
       <summary>Enable window contexts in the overview</summary>
@@ -52,6 +63,10 @@
     <key name="click-contexts" type="b">
       <default>true</default>
       <summary>Switch contexts by clicking tagged intervals on the ruler</summary>
+    </key>
+    <key name="multiple-contexts" type="b">
+      <default>false</default>
+      <summary>Allow several window contexts to be active at once</summary>
     </key>
   </schema>
   <schema id="org.gnome.shell.extensions.daycat">

@@ -138,6 +138,7 @@ export class ContextStore {
     }
 
     _committed({file}) {
+        this._writeFailed = false;
         this._valid.unshift(file);
         if (this._valid.length > 2)
             GLib.unlink(this._valid.pop().get_path());
@@ -156,8 +157,10 @@ export class ContextStore {
                     this._committed(checkpoint);
             }
         } catch {
-            if (this._writing)
+            if (this._writing) {
+                this._writeFailed = true;
                 this._report('Could not save window state. Earlier checkpoints were kept.');
+            }
         } finally {
             this._writing = null;
             if (this._pending)
@@ -175,7 +178,7 @@ export class ContextStore {
         const snapshot = this._pending ?? this._writing;
         this._pending = this._writing = null;
         if (!snapshot)
-            return;
+            return !this._writeFailed;
         try {
             const checkpoint = this._checkpoint(snapshot());
             if (checkpoint) {
@@ -183,8 +186,11 @@ export class ContextStore {
                 GLib.file_set_contents_full(checkpoint.file.get_path(), checkpoint.bytes, flags, 0o600);
                 this._committed(checkpoint);
             }
+            return true;
         } catch {
+            this._writeFailed = true;
             this._report('Could not finish saving window state. Earlier checkpoints were kept.');
+            return false;
         }
     }
 }

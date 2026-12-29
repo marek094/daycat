@@ -12,6 +12,7 @@ import {ContextClick} from './contexts.js';
 import {PanelFit} from './fit.js';
 import {Ruler} from './ruler.js';
 import {TimeRange, dayKey} from './timeline.js';
+import {Level, migrateUsageLevel} from './usage.js';
 
 const {BUTTON_PRESS, BUTTON_RELEASE, TOUCH_BEGIN, TOUCH_UPDATE, TOUCH_END, TOUCH_CANCEL} = Clutter.EventType;
 
@@ -21,6 +22,7 @@ export default class Daycat extends Extension {
         this._button.add_style_class_name('daycat-button');
         // A live upgrade can still have the previous version's metadata.
         const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
+        migrateUsageLevel(settings);
         const palettes = createPalettes(settings);
         this._ruler = new Ruler(settings);
         this._button.add_child(this._ruler.actor);
@@ -50,9 +52,6 @@ export default class Daycat extends Extension {
             const end = type === TOUCH_END || (type === BUTTON_RELEASE && event.get_button() === 1);
             if (!begin && !end && type !== TOUCH_UPDATE)
                 return Clutter.EVENT_PROPAGATE;
-            // Keep interval labels available even when clicks always open the agenda.
-            if (!settings.get_boolean('click-contexts'))
-                return Clutter.EVENT_PROPAGATE;
             const hit = this._hit(event);
             const sequence = event.get_event_sequence()?.get_slot();
             if (begin)
@@ -64,7 +63,7 @@ export default class Daycat extends Extension {
             if (!click.release(hit, sequence))
                 return Clutter.EVENT_PROPAGATE;
             this._ruler.hover(null);
-            this._contexts.choose(hit.resume ? null : hit.bar.event.context);
+            this._contexts.choose(hit.resume ? null : hit.bar.event.context, hit.action);
             return Clutter.EVENT_STOP;
         });
 
@@ -92,12 +91,12 @@ export default class Daycat extends Extension {
         };
         const syncContexts = () => {
             click.cancel();
-            this._syncContexts(settings).catch(error =>
+            this._ruler.hover(null);
+            this._syncContexts(settings.get_int('usage-level')).catch(error =>
                 console.error('Daycat could not configure window contexts', error));
         };
         settings.connectObject('changed::start-hour', configure, 'changed::end-hour', configure,
-            'changed::palette', configure, 'changed::enable-contexts', syncContexts,
-            'changed::click-contexts', () => click.cancel(), this._button);
+            'changed::palette', configure, 'changed::usage-level', syncContexts, this._button);
         configure();
         syncContexts();
         // Wait for the panel menu manager to grab the keyboard before focusing.
@@ -124,10 +123,10 @@ export default class Daycat extends Extension {
             return null;
         const length = ruler.width - this._fit.theme.scale_factor;
         const slot = this._range.slotAt(Math.min(localX, length), length);
-        const launch = this._contexts && !this._button.menu.isOpen &&
-            !(state & Clutter.ModifierType.SHIFT_MASK);
-        const resume = launch && this._contexts.pinned && this._ruler.timeCatAt(localX, localY);
-        return {x, y, slot, resume, bar: launch ? this._ruler.barAt(localX, localY) : null};
+        if (!this._contexts || this._button.menu.isOpen || (state & Clutter.ModifierType.SHIFT_MASK))
+            return {x, y, slot};
+        const ctrl = !!(state & Clutter.ModifierType.CONTROL_MASK);
+        return {x, y, slot, ...this._ruler.contextHit(localX, localY, ctrl, this._contextOptions)};
     }
 
     _tick() {
@@ -153,29 +152,38 @@ export default class Daycat extends Extension {
             this._ruler.hover(this._hitAt(...global.get_pointer()), this._contexts, true);
     }
 
-    async _syncContexts(settings) {
-        if (!settings.get_boolean('enable-contexts')) {
+    async _syncContexts(level) {
+        // A level change also invalidates any earlier asynchronous startup.
+        const multiple = level === Level.MULTIPLE;
+        const options = this._contextOptions = {controls: level >= Level.CONTROLS, multiple};
+        if (level < Level.CONTEXTS) {
             if (this._contexts) {
-                this._pausedContexts = this._contexts.snapshot();
-                this._contexts.destroy();
+                // destroy() flushes the checkpoint. Re-read it on resume so
+                // edits or deletions made while paused take effect.
+                this._unsaved = this._contexts.destroy();
                 this._contexts = null;
                 this._ruler.setPin(null);
-                this._ruler.hover(null);
                 this._today = null;
+            }
+            return;
+        }
+        if (this._contexts) {
+            if (this._contexts.multiple !== multiple) {
+                this._contexts.setMultiple(multiple);
+                this._refresh();
             }
             return;
         }
 
         // The ruler can run independently of overview and WindowKeep APIs.
-        const button = this._button;
         const {WindowContexts, loadContexts} = await import('./overview.js');
         const {store, snapshot} = await loadContexts();
-        if (button !== this._button || !settings.get_boolean('enable-contexts') || this._contexts)
+        if (this._contextOptions !== options)
             return;
-        this._contexts = new WindowContexts(this._agenda, this._pausedContexts ?? snapshot, this.dir, store,
-            this._ruler);
-        this._pausedContexts = null;
-        this._updateContext();
+        this._contexts = new WindowContexts(this._agenda, this._unsaved ?? snapshot, this.dir,
+            store, this._ruler, multiple);
+        this._unsaved = null;
+        this._refresh();
     }
 
     _updateContext() {
@@ -192,7 +200,7 @@ export default class Daycat extends Extension {
     _refresh() {
         const {events, start, end, day} = this._agenda;
         const selection = this._button.menu.isOpen ? {start, end} : null;
-        this._ruler.update(this._agenda, selection, day === this._day);
+        this._ruler.update(this._agenda, selection, day === this._day, this._contexts);
         this._updateContext();
         const remaining = events.filter(event => !event.done).length;
         this._button.accessible_name = `Daycat, ${remaining} remaining on ${day}`;
@@ -200,7 +208,7 @@ export default class Daycat extends Extension {
 
     disable() {
         this._contexts?.destroy();
-        this._contexts = this._pausedContexts = null;
+        this._contexts = this._contextOptions = this._unsaved = null;
         this._button.destroy();
         this._agenda.destroy();
         this._button = this._ruler = this._fit = this._clock = this._agenda = null;

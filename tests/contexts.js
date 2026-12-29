@@ -1,7 +1,8 @@
 import Gio from 'gi://Gio';
 
 import {
-    ContextClick, ContextSelection, currentContext, intervalContext, NO_CONTEXT, WindowMarks, withWindowCounts,
+    contextKeys as keys, contextLabel, ContextClick, ContextSelection, currentContext, intervalContext, NO_CONTEXT,
+    WindowMarks, withWindowCounts,
 } from '../extension/contexts.js';
 import {saveMarkedWindows, windowKeepAvailable} from '../extension/windowkeep.js';
 
@@ -50,13 +51,16 @@ equal(intervalContext(day, {...research, category: 'Other'}).marker === morning.
 equal(intervalContext('2026-12-30', research).marker === morning.marker, false);
 equal(intervalContext(day, {start: 540, end: 600}), null); // Startup preview
 equal(intervalContext(day, {id: 'plain', text: 'Untitled'}), null);
+equal(intervalContext(day, {...research, category: 'x'.repeat(4097)}), null);
+equal(intervalContext(day, {...research, category: 'broken\0tag'}), null);
 
 // Only a release on the original occurrence can commit a click. A repaint
 // replaces the bar object, and the time cat can cover that same interval.
 const click = new ContextClick(8);
-const hit = (context, x = 100, y = 12) => ({x, y, bar: {event: {context}}});
+const hit = (context, x = 100, y = 12) => ({x, y, action: 'pin', bar: {event: {context}}});
 const cat = {...hit(morning), resume: true};
 equal(click.begin(hit(null)), false);
+equal(click.begin({...hit(morning), action: undefined}), false); // Level 1 is hover only.
 equal(click.release(hit(morning)), false);
 equal(click.begin(hit(morning)), true);
 equal(click.release(hit({...morning}, 102, 13)), true);
@@ -76,6 +80,8 @@ click.begin(cat, 0);
 equal(click.release(cat, 1), false);
 click.cancel();
 equal(click.release(cat, 0), false);
+click.begin({...hit(morning), action: 'toggle'});
+equal(click.release(hit(morning)), false); // Releasing Ctrl cannot switch exclusively.
 
 selection.choose(morning);
 selection.update(events, 560);
@@ -120,8 +126,8 @@ equal(withWindowCounts(hint(lesson), {close: 1, reopen: 0}), 'Teaching · 14:00�
 equal(withWindowCounts(hint(lesson), {close: 0, reopen: 3}), 'Teaching · 14:00–15:30 · Reopen 3 windows');
 equal(withWindowCounts(hint(lesson), {close: 2, reopen: 3}), 'Teaching · 14:00–15:30 · Close 2 · Reopen 3');
 hints.choose(intervalContext(day, later));
-equal(hints.pinFor(intervalContext(day, later)), null);
-equal(hints.pinFor(intervalContext(day, lesson)), intervalContext(day, lesson));
+equal(hints.plan(intervalContext(day, later)).manual, null);
+equal(hints.plan(intervalContext(day, lesson)).manual, intervalContext(day, lesson));
 equal(hint(later), 'Teaching · Pinned');
 equal(withWindowCounts(hint(later), {close: 1, reopen: 2}, hints.calendar.label),
     'Teaching · Pinned → Team · Close 1 · Reopen 2');
@@ -172,6 +178,111 @@ pin.choose(NO_CONTEXT);
 pin.alignPin(visible, 850);
 equal(pin.target, NO_CONTEXT);
 
+// Overlaps, repeated tags and compound prefixes all select individual contexts.
+const dev = {id: 'dev', text: 'DaycatDev: Test', start: 540, end: 620};
+const paper = {...research, start: 500, end: 610};
+const review = {id: 'review', text: 'HomInd + DaycatDev + homind: Review', start: 620, end: 645};
+const pair = intervalContext(day, review, true);
+const devPin = intervalContext(day, dev, true);
+const multi = new ContextSelection(true);
+equal(keys(intervalContext(day, review)), ['homind + daycatdev + homind']);
+equal(keys(pair), ['homind', 'daycatdev']);
+equal(pair.marker, pair.others[0].marker);
+equal(contextLabel(pair), 'HomInd + DaycatDev');
+equal(keys(intervalContext(day, {...review, text: 'C++: Meeting'}, true)), ['c++']);
+equal(keys(intervalContext(day, {...review, category: 'A+B'}, true)), ['a+b']);
+equal(keys(currentContext(events, 560, true)), ['study group', 'sport', 'work']);
+const busy = [paper, dev, review, {...paper, id: 'early', start: 470, end: 590}];
+multi.update(busy, 540);
+equal(keys(multi.current), ['daycatdev', 'homind']);
+equal(multi.intervalLabel(morning, paper), 'HomInd · Active');
+equal(multi.intervalLabel(devPin, dev), 'DaycatDev · Active');
+equal(multi.resumeLabel, 'DaycatDev + HomInd · Resume calendar');
+equal(keys(multi.plan(devPin, 'check').manual), ['homind']);
+const addition = multi.plan(devPin, 'toggle');
+equal(addition.label, 'DaycatDev · Add');
+equal(keys(multi.targetFor(addition.manual)), ['daycatdev', 'homind']);
+equal(multi.manual, null); // Previewing a toggle keeps the calendar in control.
+multi.choose(morning);
+multi.choose(devPin, 'toggle');
+equal(keys(multi.current), ['daycatdev', 'homind']);
+multi.update(busy, 610);
+equal(keys(multi.calendar), ['daycatdev']);
+equal(keys(multi.current), ['daycatdev', 'homind']);
+equal(new ContextSelection(false, multi.manual).manual, devPin);
+equal(multi.plan(devPin).manual, devPin); // Ordinary interval click is exclusive.
+multi.choose(devPin, 'unpin');
+equal(multi.manual, morning);
+multi.choose(morning, 'unpin');
+equal(multi.manual, null);
+equal(keys(multi.current), ['daycatdev']);
+multi.update(busy, 620);
+equal(keys(multi.current), ['homind', 'daycatdev']);
+multi.choose(pair);
+equal(multi.manual, pair);
+multi.choose(pair);
+equal(multi.manual, null);
+multi.choose(pair, 'toggle');
+equal(multi.manual.follow, true);
+multi.choose(pair, 'toggle');
+equal(multi.manual, null);
+multi.choose({key: 'homind', label: 'HomInd'}, 'check');
+equal(keys(multi.current), ['daycatdev']);
+multi.choose({key: 'daycatdev', label: 'DaycatDev'}, 'check');
+equal(multi.manual, NO_CONTEXT);
+multi.choose({key: 'daycatdev', label: 'DaycatDev'}, 'toggle');
+multi.choose({key: 'homind', label: 'HomInd'}, 'toggle');
+multi.alignPin([{...review, context: pair}], 622);
+equal(multi.manual, pair);
+multi.choose(null);
+multi.update(busy, 645);
+equal(multi.target, null);
+
+// Checking just one tag from a two-tag event never pins the whole interval.
+const partial = new ContextSelection(true);
+partial.choose({key: 'homind', label: 'HomInd'}, 'check');
+partial.alignPin([{...review, context: pair}], 622);
+equal(partial.intervalLabel(pair, review), 'HomInd + DaycatDev · 10:20–10:45');
+equal(partial.plan(pair, 'unpin'), {manual: null, label: 'HomInd · Remove'});
+equal(keys(partial.manual), ['homind']);
+partial.choose(pair, 'unpin');
+equal(partial.manual, null);
+
+// Ctrl-click extends the live schedule without freezing its current events.
+const extra = new ContextSelection(true);
+extra.update(busy, 510);
+extra.choose(devPin, 'toggle');
+equal(extra.manual, {...devPin, follow: true});
+equal(extra.following, true);
+equal(keys(extra.current), ['daycatdev', 'homind']);
+equal(extra.intervalLabel(morning, paper), 'HomInd · Active');
+equal(extra.resumeLabel, 'HomInd · Calendar only');
+extra.choose(study, 'check');
+equal(keys(extra.current), ['study group', 'daycatdev', 'homind']);
+equal(keys(extra.manual), ['study group', 'daycatdev']);
+extra.update(busy, 540);
+equal(keys(extra.current), ['study group', 'daycatdev', 'homind']);
+extra.update(busy, 610);
+equal(keys(extra.current), ['study group', 'daycatdev']);
+extra.choose(devPin, 'unpin');
+equal(keys(extra.manual), ['study group']);
+equal(keys(extra.current), ['study group', 'daycatdev']); // Calendar still supplies DaycatDev.
+extra.update(busy, 645);
+equal(keys(extra.current), ['study group']);
+equal(new ContextSelection(false, extra.manual).manual, null);
+extra.choose(study, 'check');
+equal(extra.manual, null);
+extra.choose(study, 'toggle');
+extra.alignPin([{start: 610, end: 620, context: {...study, marker: 'm'}}], 645);
+equal(extra.manual.follow, true);
+extra.choose({...study, marker: 'm'}, 'unpin');
+equal(extra.manual, null);
+extra.update(busy, 510);
+extra.choose(devPin, 'toggle');
+extra.choose(morning); // A regular interval click replaces additions.
+equal(extra.following, false);
+equal(extra.manual, morning);
+
 function document(sequence) {
     return {
         title: 'Paper.pdf',
@@ -196,7 +307,7 @@ equal(marks.choices(first, work, recent), [work, study, sport]);
 equal(marks.choices(second, null, recent), [sport, {key: 'work', label: 'WORK'}]);
 marks.toggle(second, work);
 equal(marks.choices(null, sport, recent), [sport, work, study]);
-equal([...marks.members(work.key)].map(w => w.get_stable_sequence()), [1, 2]);
+equal([...marks.members(work)].map(w => w.get_stable_sequence()), [1, 2]);
 marks.toggle(first, work);
 equal(marks.has(first, work.key), false);
 equal(marks.has(first, study.key), true);
@@ -238,7 +349,14 @@ await pending;
 cancel.cancel();
 await mustReject(study, 'cancelled');
 equal(saved.length, 1);
+const both = {...study, others: [work]};
+marks.toggle(second, work);
+marks.toggle(first, work);
+equal(marks.members(both).size, 2);
+equal(marks.choices(null, null, [review], true).slice(-2).map(tag => tag.key), ['homind', 'daycatdev']);
+await saveMarkedWindows(keep, marks, both, new Gio.Cancellable());
+equal(saved[1], {name: 'Study Group + Work', windows: [{stableSequence: 1}, {stableSequence: 2}]});
 first.close();
 equal(marks.choices(first, null, []), []);
-equal(marks.members(study.key).size, 0);
+equal(marks.members(study).size, 0);
 print('Window context tests passed');

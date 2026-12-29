@@ -1,7 +1,10 @@
 import GLib from 'gi://GLib';
 
 import {PALETTES, colorEvents, createPalettes, eventTag, swatch, tagGradient} from '../extension/colors.js';
-import {FULL_DAY, STEP, TimeRange, dayKey, digits, intervalAt, overlaps, panelPadding, parseTime, time} from '../extension/timeline.js';
+import {
+    FULL_DAY, STEP, TimeRange, dayKey, digits, ghostPositions, intervalAt, intervalLane,
+    overlaps, panelPadding, parseTime, time,
+} from '../extension/timeline.js';
 
 const ruler = new TimeRange(7, 22);
 
@@ -94,6 +97,28 @@ equal(ruler.lanes(events), [
     [events[2]],
 ]);
 equal(ruler.lanes([]), []);
+
+// A kitten follows its own bar when lanes stack or the ticks flip.
+equal(intervalLane(0, 2, 32, 1, false).center, 16.75);
+equal(intervalLane(1, 2, 32, 1, false).center, 23.25);
+for (const unit of [1, 2]) {
+    const height = 32 * unit;
+    for (let i = 0; i < 3; i++) {
+        const bottom = intervalLane(i, 3, height, unit, false);
+        const top = intervalLane(i, 3, height, unit, true);
+        equal(bottom.center + top.center, height);
+        equal(bottom.center, bottom.y + bottom.thickness / 2);
+    }
+}
+
+// Coincident cats spread evenly when there is room. For very short bars
+// they may overlap, but must stay anchored to their own intervals.
+const bar = {left: 20, right: 80, size: 16};
+equal(ghostPositions([bar, bar, bar], 100), [26, 42, 58]);
+const tiny = {left: 49, right: 51, size: 16};
+equal(ghostPositions([tiny, tiny], 100), [41, 43]);
+equal(ghostPositions([{left: 0, right: 2, size: 16}, bar, {left: 98, right: 100, size: 16}], 100),
+    [0, 42, 84]);
 
 // Hit the painted strip in both tick orientations, even when an untagged
 // appointment sits directly above a launcher. Never spill into its neighbor.

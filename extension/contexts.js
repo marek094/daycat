@@ -3,23 +3,74 @@ import GLib from 'gi://GLib';
 import {eventTagLabel} from './colors.js';
 import {time} from './timeline.js';
 
+// The first tag remains the quick-add target. Flatten groups before combining
+// them so an old primary never carries a nested or stale selection.
+export function contextTags(target) {
+    if (!target?.key)
+        return [];
+    if (!target.others && !target.follow)
+        return [target];
+    const {others = [], follow, ...primary} = target;
+    return [primary, ...others];
+}
+
+export function contextKeys(target) {
+    return contextTags(target).map(tag => tag.key);
+}
+
+// Only offer calendar tags that can be saved in a window checkpoint.
+export function validTag(key, label) {
+    return typeof label === 'string' && label.trim() && label.length <= 4096 &&
+        !label.includes('\0') && key === label.toLowerCase();
+}
+
+function group(tags, follow = false) {
+    const [primary, ...others] = tags;
+    if (!primary)
+        return null;
+    const choice = others.length ? {...primary, others} : primary;
+    return follow ? {...choice, follow: true} : choice;
+}
+
+export function contextLabel(target) {
+    return target?.others ? contextTags(target).map(tag => tag.label).join(' + ') : target?.label;
+}
+
+function eventTags(event, multiple) {
+    const label = eventTagLabel(event);
+    if (!label)
+        return [];
+    // Only split title prefixes. A category or a name like C++ stays literal.
+    const parts = multiple && !event.category?.trim() ? label.split(/\s*\+\s*/u) : [label];
+    const tags = new Map();
+    for (const name of parts.every(Boolean) ? parts : [label]) {
+        const key = name.toLowerCase();
+        if (!validTag(key, name))
+            return [];
+        if (!tags.has(key))
+            tags.set(key, {key, label: name});
+    }
+    return [...tags.values()];
+}
+
 // Window membership uses the tag alone. The extra marker only locates the
 // pinned bar, even when today's calendar repeats the same tag. Keep the
 // calendar UID and title out of the window checkpoint.
-export function intervalContext(day, event) {
-    const label = eventTagLabel(event);
-    if (!event.id || !label)
+export function intervalContext(day, event, multiple = false) {
+    const tags = eventTags(event, multiple);
+    if (!event.id || !tags.length)
         return null;
-    const key = label.toLowerCase();
+    const key = tags.length === 1 ? tags[0].key : tags.map(tag => tag.key);
     const marker = GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256,
         JSON.stringify([day, event.id, key]), -1);
-    return {key, label, marker};
+    return group(tags.map(tag => ({...tag, marker})));
 }
 
 // Bars are rebuilt on repaint. Match the occurrence, even when two adjacent
 // intervals share a tag. The time cat takes priority over the bar below it.
 function clickTarget(hit) {
-    return hit?.resume ? 'resume' : hit?.bar?.event.context?.marker;
+    const marker = hit?.bar?.event.context?.marker;
+    return hit?.resume ? 'resume' : marker && hit.action && `${hit.action}:${marker}`;
 }
 
 export class ContextClick {
@@ -58,25 +109,19 @@ export class ContextClick {
 
 // Contexts follow the actual event times, including minutes between ruler stops.
 // Prefer the most recent start, then the shorter event for simultaneous starts.
-export function currentContext(events, minute) {
-    let active = null;
-    let label;
-    for (const event of events) {
-        if (minute < event.start || minute >= event.end)
-            continue;
-        if (active && (event.start < active.start ||
-            (event.start === active.start && event.end >= active.end)))
-            continue;
-        const name = eventTagLabel(event);
-        if (name) {
-            active = event;
-            label = name;
+export function currentContext(events, minute, multiple = false) {
+    const active = events.filter(event => minute >= event.start && minute < event.end)
+        .sort((a, b) => b.start - a.start || a.end - b.end);
+    const tags = new Map();
+    for (const event of active) {
+        for (const tag of eventTags(event, multiple)) {
+            if (!tags.has(tag.key))
+                tags.set(tag.key, {...tag, eventId: event.id});
         }
+        if (!multiple && tags.size)
+            break;
     }
-    if (!active)
-        return null;
-    // The same tag can occur several times today. Only one bar is active.
-    return {key: label.toLowerCase(), label, eventId: active.id};
+    return group(tags.values());
 }
 
 // Both a gap and an explicit "No context" have a plain overview. Only the
@@ -94,41 +139,112 @@ export function withWindowCounts(label, {close, reopen}, destination = null) {
     return `${label} · ${close ? 'Close' : 'Reopen'} ${count} ${count === 1 ? 'window' : 'windows'}`;
 }
 
+// manual stores the user's choice across restarts. null follows the calendar,
+// NO_CONTEXT opts out, and a tag group pins just those tags unless follow is
+// set. Only target combines pins with today's schedule for window switching.
 export class ContextSelection {
     calendar = null;
     manual = null;
     ending = false;
 
+    constructor(multiple = false, manual = null) {
+        this.multiple = multiple;
+        this.restore(manual);
+    }
+
+    restore(manual) {
+        if (!this.multiple && manual?.follow)
+            manual = null;
+        this.manual = !this.multiple && manual?.others ? contextTags(manual)[0] : manual;
+    }
+
+    get following() {
+        return !this.manual || !!this.manual.follow;
+    }
+
+    get pin() {
+        return !this.ending && this.manual?.key ? this.manual : null;
+    }
+
     get current() {
-        return this.target === NO_CONTEXT ? null : this.target;
+        const target = this.target;
+        return target === NO_CONTEXT ? null : target;
     }
 
     get target() {
-        return this.ending ? NO_CONTEXT : this.manual ?? this.calendar;
+        return this.ending ? NO_CONTEXT : this.targetFor(this.manual);
     }
 
-    // Both hovering and clicking the pinned occurrence mean resuming the calendar.
-    pinFor(tag) {
-        return tag?.marker && tag.marker === this.manual?.marker ? null : tag;
+    // Keep only explicit pins in the checkpoint. Recompute the calendar part
+    // on every change so an event can end while the kitties stay in place.
+    targetFor(manual) {
+        if (!manual?.follow)
+            return manual ?? this.calendar;
+        const pins = contextTags(manual);
+        const pinned = new Set(pins.map(tag => tag.key));
+        return group([...pins, ...contextTags(this.calendar).filter(tag => !pinned.has(tag.key))]);
     }
 
-    choose(tag) {
-        this.manual = this.pinFor(tag);
+    // Both the hover preview and the click use this plan. Only choose commits it.
+    plan(tag, action) {
+        const pins = contextTags(this.manual);
+        if (this.multiple && action === 'check')
+            return {manual: this._checkTag(tag, pins)};
+        if (this.multiple && action === 'unpin') {
+            // A ghost on a compound event can represent just one of its tags.
+            const removed = pins.filter(pin => pin.marker === tag.marker);
+            const manual = group(pins.filter(pin => pin.marker !== tag.marker), this.following);
+            return {manual, label: `${contextLabel(group(removed))} · Remove`};
+        }
+        if (this.multiple && action === 'toggle') {
+            const clicked = contextTags(tag);
+            const keys = new Set(clicked.map(item => item.key));
+            const keep = pins.filter(pin => !keys.has(pin.key));
+            const remove = pins.length - keep.length === clicked.length;
+            const manual = group(remove ? keep : [...clicked, ...keep], this.following);
+            return {manual, label: `${contextLabel(tag)} · ${remove ? 'Remove' : 'Add'}`};
+        }
+        // A normal click selects only this event. Clicking it again resumes.
+        const repeat = !this.following && tag?.marker && contextTags(tag).length === pins.length &&
+            pins.every(pin => pin.marker === tag.marker);
+        return {manual: repeat ? null : tag};
+    }
+
+    _checkTag(tag, pins) {
+        const active = contextTags(this.current);
+        if (!active.some(item => item.key === tag.key))
+            return group([tag, ...pins], this.following);
+        // Removing an extra pin leaves the calendar running. Unchecking a
+        // scheduled tag explicitly picks the rest, even if the set is empty.
+        const keep = item => item.key !== tag.key;
+        if (this.following && !contextKeys(this.calendar).includes(tag.key))
+            return group(pins.filter(keep), true);
+        return group(active.filter(keep).map(({eventId, ...pin}) => pin)) ?? NO_CONTEXT;
+    }
+
+    choose(tag, action) {
+        this.manual = this.plan(tag, action).manual;
     }
 
     // A pick from the overview has a tag but no occurrence. Once attached,
     // keep the same bar through clock ticks, calendar edits and restarts.
     alignPin(intervals, minute) {
-        const pin = this.manual;
-        if (!pin?.key)
+        const pins = contextTags(this.manual);
+        const aligned = pins.map(pin => this._nearest(pin, intervals, minute));
+        if (aligned.every((pin, index) => pin === pins[index]))
             return false;
+        this.manual = group(aligned, this.following);
+        return true;
+    }
+
+    _nearest(pin, intervals, minute) {
         let nearest = null;
         let distance = Infinity;
         for (const event of intervals) {
-            if (event.context?.key !== pin.key)
+            if (!contextKeys(event.context).includes(pin.key))
                 continue;
             if (event.context.marker === pin.marker)
-                return false;
+                return pin;
             // Inside an interval beats an event that just ended. In a gap,
             // prefer the upcoming event when both edges are equally close.
             const gap = minute < event.start ? event.start - minute :
@@ -138,26 +254,26 @@ export class ContextSelection {
                 distance = gap;
             }
         }
-        if (!nearest)
-            return false;
-        this.manual = {...pin, marker: nearest.context.marker};
-        return true;
+        return nearest ? {...pin, marker: nearest.context.marker} : pin;
     }
 
     update(events, minute) {
-        this.calendar = currentContext(events, minute);
+        this.calendar = currentContext(events, minute, this.multiple);
     }
 
     get resumeLabel() {
-        return this.calendar ? `${this.calendar.label} · Resume calendar` : 'Resume calendar';
+        const action = this.manual?.follow ? 'Calendar only' : 'Resume calendar';
+        return this.calendar ? `${contextLabel(this.calendar)} · ${action}` : action;
     }
 
     intervalLabel(context, event) {
-        const {key, label, marker} = context;
-        const pinned = this.manual?.marker ? marker === this.manual.marker : key === this.manual?.key;
+        const label = contextLabel(context);
+        const pins = contextTags(this.manual);
+        const pinned = contextKeys(context).every(key => pins.some(pin =>
+            pin.key === key && (!pin.marker || pin.marker === context.marker)));
         if (pinned)
             return `${label} · Pinned`;
-        if (!this.manual && this.calendar && this.calendar.eventId === event.id)
+        if (this.following && contextTags(this.calendar).some(tag => tag.eventId === event.id))
             return `${label} · Active`;
 
         return `${label} · ${time(event.start)}–${time(event.end)}`;
@@ -177,10 +293,11 @@ export class WindowMarks {
         return this._windows.get(window)?.has(key) ?? false;
     }
 
-    members(key) {
+    members(target) {
+        const keys = contextKeys(target);
         const windows = new Set();
         for (const [window, tags] of this._windows) {
-            if (tags.has(key))
+            if (keys.some(key => tags.has(key)))
                 windows.add(window);
         }
         return windows;
@@ -208,10 +325,10 @@ export class WindowMarks {
         this._switcher?.changed(window, tags);
     }
 
-    choices(window, current, recent) {
+    choices(window, current, recent, multiple = false) {
         const choices = new Map();
-        if (current)
-            choices.set(current.key, current.label);
+        for (const tag of contextTags(current))
+            choices.set(tag.key, tag.label);
         // The global picker includes older marks from every workspace. Each
         // window's checkboxes only need that window's older marks.
         const marked = window ? [this._windows.get(window)] :
@@ -223,10 +340,10 @@ export class WindowMarks {
             }
         }
         for (const event of recent) {
-            const label = eventTagLabel(event);
-            const key = label.toLowerCase();
-            if (label && !choices.has(key))
-                choices.set(key, label);
+            for (const {key, label} of eventTags(event, multiple)) {
+                if (!choices.has(key))
+                    choices.set(key, label);
+            }
         }
         return Array.from(choices, ([key, label]) => ({key, label}));
     }

@@ -19,6 +19,7 @@ function flush() {
 const a = {key: 'work', label: 'Work'};
 const b = {key: 'study', label: 'Study'};
 const c = {key: 'sport', label: 'Sport'};
+const ab = {...a, others: [b]};
 let nextWindowId = 0;
 const selection = new ContextSelection();
 selection.update([{start: 60, end: 70, text: 'Work: write'}], 60);
@@ -96,7 +97,7 @@ function fixture() {
     switcher.switchTo(b);
     await flush();
     check(closes.length === 1 && closes[0] === outgoing, 'Close only eligible marked windows');
-    check(marks.members(b.key).has(shared) && marks.members(b.key).has(incoming), 'Keep all incoming windows');
+    check(marks.members(b).has(shared) && marks.members(b).has(incoming), 'Keep all incoming windows');
     check(marks.choices(null, b, []).some(tag => tag.key === c.key), 'Keep missing tags selectable');
     const preview = (target, close, reopen) => {
         const counts = switcher.preview(target);
@@ -124,12 +125,124 @@ function fixture() {
     check(marks.has(opens[0], a.key) && marks.has(opens[0], c.key), 'Rebind all tags');
     switcher.switchTo(NO_CONTEXT);
     await flush();
-    check(!marks.members(b.key).size && marks.members(a.key).has(unsafe), 'No context keeps unsafe windows');
+    check(!marks.members(b).size && marks.members(a).has(unsafe), 'No context keeps unsafe windows');
     switcher.switchTo(a);
     switcher.switchTo(a);
     await flush();
-    check(opens.length === 3 && marks.members(a.key).size === 3, 'Exactly one replacement per missing window');
+    check(opens.length === 3 && marks.members(a).size === 3, 'Exactly one replacement per missing window');
     check(!closes.includes(unmarked) && !closes.includes(unsafe) && !errors.length, 'Untouched windows');
+}
+
+{
+    const {switcher, marks, makeWindow, closes, opens} = fixture();
+    makeWindow(a);
+    makeWindow(b);
+    makeWindow(a, b);
+    makeWindow(c);
+    switcher.switchTo(NO_CONTEXT);
+    await flush();
+    check(switcher.preview(ab).reopen === 3, 'Count a missing shared window only once');
+    switcher.switchTo(ab);
+    await flush();
+    check(opens.length === 3 && marks.members(a).size === 2 && marks.members(b).size === 2,
+        'Restore windows belonging to either active tag once');
+
+    const ac = {...a, others: [c]};
+    const counts = switcher.preview(ac);
+    check(counts.close === 1 && counts.reopen === 1, 'Preview changes to the secondary context alone');
+    switcher.switchTo(ac);
+    await flush();
+    check(closes.length === 5 && opens.length === 4 && marks.members(a).size === 2 &&
+        marks.members(b).size === 1 && marks.members(c).size === 1,
+        'Changing the secondary context leaves the shared window open');
+    switcher.switchTo(null);
+    await flush();
+    check(closes.length === 5 && opens.length === 4, 'A gap preserves both contexts’ windows');
+}
+{
+    const before = fixture();
+    before.switcher.switchTo(ab);
+    const first = before.makeWindow(a);
+    const second = before.makeWindow(b);
+    const shared = before.makeWindow(a, b, c);
+    await flush();
+    const saved = before.switcher.snapshot();
+    check(saved.target === a.key && saved.otherTargets?.join() === b.key, 'Save both applied contexts');
+    before.switcher.destroy();
+
+    const recovery = fixture();
+    recovery.switcher.recover(saved, ab);
+    await flush();
+    check(recovery.opens.length === 3 && recovery.marks.members(b).size === 2 &&
+        !recovery.marks.has(second, b.key), 'Explicit recovery includes secondary and shared windows once');
+
+    const {switcher, opens, closes} = fixture();
+    switcher.resume(saved, [first, shared]); // The second window went away during the reload.
+    switcher.switchTo({...b, others: [a]});
+    await flush();
+    check(!opens.length && !closes.length && switcher.snapshot().target === b.key,
+        'Reordering the same set after a reload updates the primary without replaying the switch');
+    shared.closed();
+    const parked = switcher.snapshot().missing.find(record => record.tags.has(c.key));
+    check(parked?.tags.size === 1, 'A manual close removes both active marks and preserves inactive marks');
+}
+{
+    const {switcher, makeWindow, opens, closes, marks} = fixture();
+    const window = makeWindow(b);
+    window.decline = true;
+    switcher.switchTo(ab);
+    switcher.switchTo(a);
+    switcher.switchTo(ab);
+    await flush();
+    check(!closes.length, 'Re-adding a secondary tag cancels an outstanding capture');
+    switcher.switchTo(a);
+    await flush();
+    switcher.switchTo(ab);
+    window.closed();
+    await flush();
+    check(closes.length === 1 && opens.length === 1 && marks.has(opens[0], b.key),
+        'A delayed close is recovered when its secondary tag returns');
+}
+{
+    const {backend, switcher, makeWindow, opens, reports, marks} = fixture();
+    makeWindow(b);
+    makeWindow(b);
+    switcher.switchTo(NO_CONTEXT);
+    await flush();
+    const reopen = backend.reopen;
+    let fail;
+    backend.reopen = (profile, bind) => fail ? reopen(profile, bind) :
+        new Promise((_resolve, reject) => { fail = reject; });
+    switcher.switchTo(ab);
+    await flush();
+    const cb = {...c, others: [b]};
+    check(!switcher.preview(cb).reopen, 'Queued secondary windows do not inflate preview counts');
+    switcher.switchTo(cb);
+    fail(new Error('launch failed'));
+    await flush();
+    check(reports.length === 1 && reports[0].missing === 1 && opens.length === 1 && marks.has(opens[0], b.key),
+        'A change of primary preserves pending secondary launches and reports their failures once');
+}
+for (const keep of [false, true]) {
+    const {backend, switcher, makeWindow, opens, closes, reports} = fixture();
+    makeWindow(b);
+    switcher.switchTo(NO_CONTEXT);
+    await flush();
+    const reopen = backend.reopen;
+    let finish;
+    backend.reopen = async (profile, bind) => {
+        await reopen(profile, bind);
+        return new Promise(resolve => { finish = resolve; });
+    };
+    switcher.switchTo(ab);
+    await flush();
+    switcher.switchTo(keep ? b : a);
+    await flush();
+    check(opens.length === 1 && closes.length === 1, 'Never close a window mid-placement');
+    finish('partial');
+    await flush();
+    check(keep ? reports.length === 1 && !reports[0].missing && closes.length === 1 :
+        !reports.length && closes[1] === opens[0], 'Finish placement against the latest selection');
 }
 
 {
@@ -191,7 +304,8 @@ function fixture() {
     await flush();
 }
 
-for (const cancel of ['none', 'switch back', 'remove mark', 'disable', 'already closed']) {
+for (const change of ['none', 'add unrelated', 'switch back', 'add outgoing', 'gap', 'logout',
+    'remove mark', 'disable', 'already closed']) {
     const {backend, switcher, marks, makeWindow, closes, errors} = fixture();
     const outgoing = makeWindow(a);
     outgoing.decline = true;
@@ -213,17 +327,27 @@ for (const cancel of ['none', 'switch back', 'remove mark', 'disable', 'already 
     switcher.switchTo(b);
     await flush();
     check(closes.length === 1 && closes[0] === outgoing && authorize, 'Wait for the requested close prompt');
-    if (cancel === 'switch back')
+    if (change === 'add unrelated')
+        switcher.switchTo({...b, others: [c]});
+    if (change === 'switch back')
         switcher.switchTo(a);
-    if (cancel === 'remove mark')
+    if (change === 'add outgoing')
+        switcher.switchTo({...b, others: [a]});
+    if (change === 'gap')
+        switcher.switchTo(null);
+    if (change === 'logout')
+        switcher.switchTo(NO_CONTEXT, true);
+    if (change === 'remove mark')
         marks.toggle(outgoing, a);
-    if (cancel === 'disable')
+    if (change === 'disable')
         switcher.destroy();
-    if (cancel === 'already closed')
+    if (change === 'already closed')
         outgoing.closed();
     authorize();
     await flush();
-    check(stopped && confirmed === (cancel === 'none') && !errors.length, `Prompt authorization: ${cancel}`);
+    const expected = change === 'none' || change === 'add unrelated';
+    check(stopped && confirmed === expected && closes.length === 1 && !errors.length,
+        `Prompt authorization: ${change}`);
 }
 
 {
@@ -275,7 +399,7 @@ for (const cancel of ['none', 'switch back', 'remove mark', 'disable', 'already 
     check(attempts === 2, 'An old notification cannot reopen windows after a switch');
     switcher.switchTo(a);
     await flush();
-    check(attempts === 3 && marks.members(a.key).size === 2, 'Only the missing window is retried');
+    check(attempts === 3 && marks.members(a).size === 2, 'Only the missing window is retried');
 }
 {
     const {backend, switcher, makeWindow, opens, reports} = fixture();
@@ -402,7 +526,7 @@ for (const cancel of ['none', 'switch back', 'remove mark', 'disable', 'already 
     check(switcher.preview(a).reopen === 2, 'Preview the actual number of Files windows to reopen');
     switcher.switchTo(a);
     await flush();
-    check(opens.length === 2 && marks.members(c.key).size === 2, 'Each reopened folder keeps every tag');
+    check(opens.length === 2 && marks.members(c).size === 2, 'Each reopened folder keeps every tag');
     marks.toggle(opens[0], a);
     check(marks.has(opens[1], a.key), 'Changing one folder mark leaves the other folder alone');
     switcher.switchTo(b);
