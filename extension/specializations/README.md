@@ -27,6 +27,16 @@ Imagine two Firefox windows showing the same page. One contains research tabs an
 
 The [Firefox reader](firefox/tabs.py) checks the selected tab title and can match either the visible frame or the buffer including shadows. The [Chromium reader](chromium/tabs.py) shares parsing between Brave and Chrome and tracks a browser window ID.
 
+### Browser startup
+
+When the browser has no open windows, [the helper](browser.py) checks the saved profile’s startup preference and current session file. It returns only a launch decision. It never changes browser preferences or searches older backups.
+
+- If the browser will restore one window with the same ordered URLs, launch the profile without URLs. Two tabs with the same URL are still two tabs.
+- If that window has different URLs, let it open unmarked, then launch the context in a new window.
+- If the browser is running, session restore is off, or the helper cannot verify a single window, launch with the saved URLs. An unreadable or multi-window session can still cause duplicates if the browser restores it too.
+
+If two live windows have identical dimensions and no distinguishing title or activity time, retain the last verified tabs for the marked window. Recent changes can be missing until a later capture identifies it.
+
 ## Close and restore safely
 
 | Situation | What to do |

@@ -57,27 +57,27 @@ function contentLauncher(info, kind) {
     }
 }
 
-function openContent(info, state, context, frame) {
+function openBrowser(info, state, frame, urls = state.urls) {
     const executable = info.get_executable();
-    if (isBrowser(state.kind)) {
-        const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
-        if (state.kind === 'firefox') {
-            const firefox = GLib.path_get_basename(executable) === 'env' ? '/snap/bin/firefox' : executable;
-            // Firefox groups multiple positional URLs in one new window.
-            // --new-tab would instead target an existing browser window.
-            const mode = state.urls.length === 1 ? ['--new-window'] : [];
-            launcher.spawnv([firefox, '-P', state.profile, ...mode, ...state.urls]);
-            return;
-        }
-        if (state.kind === 'brave')
-            launcher.setenv('GNOME_ACCESSIBILITY', '1', true);
-        const bounds = frame ? [`--window-position=${frame.x},${frame.y}`,
-            `--window-size=${frame.width},${frame.height}`] : [];
-        // A browser-wide last session can belong to a different context.
-        launcher.spawnv([executable, '--no-first-run', `--profile-directory=${state.profile}`,
-            ...bounds, '--new-window', ...state.urls]);
+    const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
+    if (state.kind === 'firefox') {
+        const firefox = GLib.path_get_basename(executable) === 'env' ? '/snap/bin/firefox' : executable;
+        // Firefox groups multiple positional URLs in one new window.
+        // --new-tab would instead target an existing browser window.
+        const mode = urls.length === 1 ? ['--new-window'] : [];
+        launcher.spawnv([firefox, '-P', state.profile, ...mode, ...urls]);
         return;
     }
+    if (state.kind === 'brave')
+        launcher.setenv('GNOME_ACCESSIBILITY', '1', true);
+    const bounds = frame ? [`--window-position=${frame.x},${frame.y}`,
+        `--window-size=${frame.width},${frame.height}`] : [];
+    launcher.spawnv([executable, '--no-first-run', `--profile-directory=${state.profile}`,
+        ...bounds, '--new-window', ...urls]);
+}
+
+function openContent(info, state, context) {
+    const executable = info.get_executable();
     const file = Gio.File.new_for_uri(state.uri);
     if (state.kind === 'terminal') {
         const ptyxis = GLib.path_get_basename(executable) === 'ptyxis';
@@ -166,6 +166,13 @@ export class WindowLayouts {
         this._mutter = new Gio.Settings({schema_id: 'org.gnome.mutter'});
     }
 
+    async _browserRequest(request) {
+        const helper = Gio.Subprocess.new(['/usr/bin/python3', '-I', '-B', this._browser],
+            Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
+        const [, json] = await io(helper, 'communicate_utf8', [JSON.stringify(request)], this._cancel);
+        return JSON.parse(json);
+    }
+
     // Read the browser's own current session on demand, outside Shell. The
     // helper uses window geometry and interaction times for the initial match.
     // Keep that browser ID even if the user resizes a window or changes tabs.
@@ -183,11 +190,7 @@ export class WindowLayouts {
             return {title: w.get_title(), size: [width, height], frame: [frame.width, frame.height],
                 time: wall - ((now - w.get_user_time()) >>> 0)};
         });
-        const request = {kind, pid, windows, target, previous: this._browserIds.get(window)};
-        const helper = Gio.Subprocess.new(['/usr/bin/python3', '-I', '-B', this._browser],
-            Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
-        const [, json] = await io(helper, 'communicate_utf8', [JSON.stringify(request)], this._cancel);
-        const state = JSON.parse(json);
+        const state = await this._browserRequest({kind, pid, windows, target, previous: this._browserIds.get(window)});
         if (state) {
             encodeApplication(appId, state); // validate before accepting helper output
             this._browserIds.set(window, {profile: state.profile, id: state.id});
@@ -509,11 +512,22 @@ export class WindowLayouts {
         if (!contentLauncher(info, state?.kind))
             throw new Error(`The launcher for ${saved.appId} is no longer available.`);
 
-        // WindowKeep normally reuses existing same-app windows. Let it handle
-        // geometry and state, but only admit windows born during this launch.
         const app = Shell.AppSystem.get_default().lookup_app(saved.appId);
+        // A cold browser can append every argument to the session it already
+        // restores. Check its profile before sending any URLs, then recheck
+        // the live windows in case the user started the browser meanwhile.
+        let startup = null;
+        if (isBrowser(state?.kind) && !app.get_windows().length) {
+            startup = await this._browserRequest({
+                op: 'startup', kind: state.kind, profile: state.profile, urls: state.urls,
+                executable: GLib.path_get_basename(info.get_executable()),
+            }).catch(() => null);
+            if (!this._available(extension))
+                return;
+        }
         const running = new Set(app.get_windows().map(w => w.get_pid()));
-        // On a cold start, let the app run its normal session restoration.
+        const resume = !running.size && startup === 'resume';
+        let waitingForSession = !running.size && startup === 'separate';
         const newWindow = running.size > 0 && info.list_actions()
             .find(action => ['new-window', 'new-empty-window'].includes(action));
         const cancel = this._cancel;
@@ -522,10 +536,12 @@ export class WindowLayouts {
             GLib.path_get_basename(info.get_executable()) === 'ptyxis';
         let pid = 0;
         let restored = false;
+        // WindowKeep normally reuses existing same-app windows. Let it handle
+        // geometry and state, but only admit windows born during this launch.
         class NewWindowRestore extends RestoreManager {
             prepareWorkspaces(op) {
                 super.prepareWorkspaces(op);
-                op.launched.add(saved.id); // Daycat issues exactly one launch below.
+                op.launched.add(saved.id); // Daycat handles launching.
             }
 
             advance(op) {
@@ -538,6 +554,24 @@ export class WindowLayouts {
             watch(op, window) {
                 if (op.state === 'preparing' || op.existing.has(window))
                     return;
+                if (waitingForSession) {
+                    // This session has different tabs. Leave it unmarked
+                    // and let WindowKeep see only the subsequent new window.
+                    const mapped = () => {
+                        if (!waitingForSession || !window.mapped || window.get_window_type() !== Meta.WindowType.NORMAL ||
+                            appIdFor(window) !== saved.appId)
+                            return;
+                        waitingForSession = false;
+                        try {
+                            openBrowser(info, state, browserFrame(profile, signature(op.outputs)));
+                        } catch (error) {
+                            this.finish('partial', error.message);
+                        }
+                    };
+                    op.signals.connect(window, 'notify::mapped', mapped);
+                    mapped();
+                    return;
+                }
                 if (state?.uri) {
                     this.watchContent(op, window);
                     return;
@@ -659,10 +693,11 @@ export class WindowLayouts {
                 context.connect('launched', (_ctx, _app, data) => {
                     pid = data?.lookup_value('pid', null)?.unpack() ?? 0;
                 });
-                if (state) {
-                    const frame = isBrowser(state.kind)
-                        ? browserFrame(profile, signature(restore.operation.outputs)) : null;
-                    openContent(info, state, context, frame);
+                if (isBrowser(state?.kind)) {
+                    const frame = waitingForSession ? null : browserFrame(profile, signature(restore.operation.outputs));
+                    openBrowser(info, state, frame, resume || waitingForSession ? [] : state.urls);
+                } else if (state) {
+                    openContent(info, state, context);
                 } else if (newWindow) {
                     info.launch_action(newWindow, context);
                 } else {

@@ -163,7 +163,9 @@ export class ContextSelection {
     }
 
     get pin() {
-        return !this.ending && this.manual?.key ? this.manual : null;
+        // No context pauses the calendar too. Its empty tag list leaves the
+        // time cat available for resuming without placing a ghost.
+        return this.ending ? null : this.manual;
     }
 
     get current() {

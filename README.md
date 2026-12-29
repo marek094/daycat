@@ -74,7 +74,7 @@ Daycat requests a normal close and respects save prompts. **Save your work first
 
 Want Daycat to restore more of your app’s state? See [Writing a Daycat specialization](extension/specializations/README.md).
 
-Daycat passes saved URLs as launch arguments. Recent tab changes may be missing until the browser saves its session. Firefox requires `liblz4-1`.
+When the browser will restore the same single window, Daycat lets it reopen the tabs once. Otherwise Daycat passes saved URLs as launch arguments. Recent tab changes may be missing until the browser saves its session. Firefox requires `liblz4-1`.
 
 Brave keeps your manual close warning. During a switch, Daycat confirms **Close all tabs?** only when GNOME accessibility (`gir1.2-atspi-2.0`) identifies the marked window and its new prompt.
 
@@ -184,7 +184,7 @@ The ruler controls below are available at **Levels 2 and 3**. At Level 1, use **
 
 ![The orange cat is outlined on hover. Clicking it will resume Teaching.](docs/contexts/resume.png)
 
-When you pin a tag from **Super → 🐈**, the ghost appears on the nearest matching interval visible today. If there’s no match, only the faded orange cat appears. You can still click it to resume the calendar.
+When you pin a tag from **Super → 🐈**, the ghost appears on the nearest matching interval visible today. If there’s no match or you choose **No context**, only the faded orange cat appears. Click it to resume the calendar.
 
 **Shift-click** opens the agenda. Drag off a cat or interval before releasing to cancel a switch.
 

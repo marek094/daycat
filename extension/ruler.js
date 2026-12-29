@@ -55,7 +55,7 @@ export class Ruler {
     constructor(settings) {
         this._settings = settings;
         this._unit = 1;
-        this._lanes = [];
+        this._layout = [];
         this._bars = [];
         this._pomodoros = [];
         this.actor = new St.Widget({layout_manager: new Clutter.BinLayout()});
@@ -88,11 +88,13 @@ export class Ruler {
                 cr.$dispose();
             }
         });
-        settings.connectObject('changed::tick-position', () => {
+        const redraw = () => {
             this.hover(null);
             this._layoutCats();
             this._scale.queue_repaint();
-        }, this.actor);
+        };
+        settings.connectObject('changed::tick-position', redraw,
+            'changed::single-interval-thickness', redraw, this.actor);
 
         // Apply the same 40% white as interval hover once, after compositing.
         this._outline = new St.DrawingArea({
@@ -187,15 +189,11 @@ export class Ruler {
         this._intervals = intervals;
         this._range = range;
         this._palette = palette;
-        this._lanes = range.lanes(intervals);
+        this._layout = range.layout(intervals);
         this._bars = [];
         if (contexts) {
-            this._lanes.forEach((lane, index) => {
-                for (const event of lane) {
-                    event.lane = index;
-                    event.context = intervalContext(day, event, contexts.multiple);
-                }
-            });
+            for (const event of this._layout)
+                event.context = intervalContext(day, event, contexts.multiple);
         }
         this._pomodoros = pomodoros;
         this._selected = selection;
@@ -206,7 +204,7 @@ export class Ruler {
     }
 
     get todayIntervals() {
-        return this._today ? this._lanes.flat() : [];
+        return this._today ? this._layout : [];
     }
 
     setPin(pin) {
@@ -258,7 +256,7 @@ export class Ruler {
         const ticksAtTop = this._settings.get_string('tick-position') === 'top';
         ghostPositions(bars, width).forEach((x, i) => {
             const {actor, event} = this._ghosts[i];
-            const lane = intervalLane(event.lane, this._lanes.length, height, this._unit, ticksAtTop);
+            const lane = intervalLane(event.lane, event.laneCount, height, this._unit, ticksAtTop);
             // Fit an outer kitten without shifting its center off the bar.
             const scale = this._showKittens && actor.height > 0
                 ? Math.min(1, 2 * Math.min(lane.center, height - lane.center) / actor.height) : 1;
@@ -450,17 +448,16 @@ export class Ruler {
 
     _drawEvents(cr, xAt, height, ticksAtTop) {
         const unit = this._unit;
-        this._lanes.forEach((lane, index) => {
-            const {y, thickness} = intervalLane(index, this._lanes.length, height, unit, ticksAtTop);
-            for (const event of lane) {
-                const {start, end} = event;
-                const x = xAt(start);
-                const width = Math.max(1, xAt(end) - x);
-                this._bars.push({event, x, y, width, height: thickness});
-                if (this._hoverMarker && event.context?.marker === this._hoverMarker)
-                    continue;
-                paintInterval(cr, event, x, y, width, thickness, unit);
-            }
-        });
+        const singleScale = this._settings.get_int('single-interval-thickness') / 100;
+        for (const event of this._layout) {
+            const {start, end, lane, laneCount} = event;
+            const {y, thickness} = intervalLane(lane, laneCount, height, unit, ticksAtTop, singleScale);
+            const x = xAt(start);
+            const width = Math.max(1, xAt(end) - x);
+            this._bars.push({event, x, y, width, height: thickness});
+            if (this._hoverMarker && event.context?.marker === this._hoverMarker)
+                continue;
+            paintInterval(cr, event, x, y, width, thickness, unit);
+        }
     }
 }

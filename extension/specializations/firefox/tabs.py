@@ -4,6 +4,7 @@ from configparser import ConfigParser, Error
 import ctypes
 import json
 from pathlib import Path
+import re
 import struct
 
 from ..browser_data import clean_url, match_title
@@ -11,13 +12,34 @@ from ..browser_data import clean_url, match_title
 MAX_BYTES = 64 * 1024 * 1024
 
 
+def profile_roots():
+    home = Path.home()
+    return {home / suffix for suffix in (
+        '.mozilla/firefox', '.config/mozilla/firefox', 'snap/firefox/common/.mozilla/firefox',
+        '.var/app/org.mozilla.firefox/.mozilla/firefox')}
+
+
+def named_profiles(root):
+    path = root / 'profiles.ini'
+    if not path.is_file() or path.stat().st_size > MAX_BYTES:
+        return
+    profiles = ConfigParser(interpolation=None)
+    try:
+        profiles.read(path, encoding='utf8')
+    except Error:
+        return
+    for key in profiles.sections():
+        section = profiles[key]
+        if key.startswith('Profile') and section.get('Name') and section.get('Path'):
+            directory = root / section['Path']
+            if directory.parent == root and directory.name != '..':
+                yield directory, section['Name']
+
+
 def active_profile(pid):
     # Only use a profile actually held by this process. Do not select the
     # last-used profile or inspect the contents of the browsing history.
-    home = Path.home()
-    roots = {home / suffix for suffix in (
-        '.mozilla/firefox', '.config/mozilla/firefox', 'snap/firefox/common/.mozilla/firefox',
-        '.var/app/org.mozilla.firefox/.mozilla/firefox')}
+    roots = profile_roots()
     active = set()
     for fd in Path('/proc', str(int(pid)), 'fd').iterdir():
         try:
@@ -29,17 +51,28 @@ def active_profile(pid):
     if len(active) != 1:
         return None
     directory = active.pop()
-    profiles = ConfigParser(interpolation=None)
-    try:
-        profiles.read(directory.parent / 'profiles.ini', encoding='utf8')
-    except Error:
+    return next((pair for pair in named_profiles(directory.parent) if pair[0] == directory), None)
+
+
+def startup_tabs(request):
+    """Firefox moves the clean shutdown file to backups once startup begins."""
+    matches = {path.resolve() for root in profile_roots() for path, name in named_profiles(root)
+               if name == request['profile'] and path.is_dir()}
+    if len(matches) != 1:
         return None
-    for name in profiles.sections():
-        section = profiles[name]
-        if (name.startswith('Profile') and section.get('Name') and
-                directory.parent / section.get('Path', '') == directory):
-            return directory, section['Name']
-    return None
+    directory = matches.pop()
+    prefs = directory / 'prefs.js'
+    if not prefs.is_file() or prefs.stat().st_size > MAX_BYTES:
+        return None
+    with prefs.open(encoding='utf-8') as stream:
+        if not any(re.fullmatch(r'user_pref\("browser\.startup\.page",\s*3\);', line.strip())
+                   for line in stream):
+            return None
+    path = directory / 'sessionstore.jsonlz4'
+    if not path.is_file():
+        return None
+    session = read_session(path)
+    return read_tabs(session, [{}], 0) if session else None
 
 
 def read_session(path):

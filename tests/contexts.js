@@ -141,6 +141,17 @@ hints.choose({key: 'team', label: 'Team'});
 equal(hint(call), 'Team · Pinned');
 hints.choose(NO_CONTEXT);
 equal(hint(call), 'Team · 14:15–14:30');
+// No context keeps the resume action through gaps and event changes.
+equal(hints.pin, NO_CONTEXT);
+equal(keys(hints.pin), []);
+equal(hints.resumeLabel, 'Resume calendar');
+hints.update(schedule, 855);
+equal(hints.resumeLabel, 'Team · Resume calendar');
+equal(hints.pin, NO_CONTEXT);
+hints.choose(null);
+equal(hints.pin, null);
+equal(hints.current, hints.calendar);
+equal(hints.current.key, 'team');
 
 // Overview pins select one visible occurrence. Switching to another bar of
 // the same tag still pins that particular event, even if it is farther away.
@@ -230,6 +241,7 @@ multi.choose({key: 'homind', label: 'HomInd'}, 'check');
 equal(keys(multi.current), ['daycatdev']);
 multi.choose({key: 'daycatdev', label: 'DaycatDev'}, 'check');
 equal(multi.manual, NO_CONTEXT);
+equal(multi.pin, NO_CONTEXT);
 multi.choose({key: 'daycatdev', label: 'DaycatDev'}, 'toggle');
 multi.choose({key: 'homind', label: 'HomInd'}, 'toggle');
 multi.alignPin([{...review, context: pair}], 622);
