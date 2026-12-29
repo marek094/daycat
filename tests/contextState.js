@@ -132,13 +132,21 @@ function permissions(file) {
 }
 try {
     const first = store(session);
-    check(!await first.load(), 'First start');
+    check(!await first.startup(), 'First start');
     first.schedule(() => snapshot);
     first.flush();
     const file = n => dir.get_child(String(n).padStart(16, '0') + '.json');
     check(permissions(dir) === 0o700 && permissions(file(1)) === 0o600, 'Private folder and checkpoint');
     const next = store(session);
-    check((await next.load()).manual.key === 'work', 'Read after immediate disable');
+    check((await next.startup()).manual.key === 'work', 'Read after immediate disable');
+    const login = await store(other).startup();
+    check(login.inherited && !login.manual && login.windows.target === null && !login.windows.live.size,
+        'Start a new login in Follow calendar without stale live window identities');
+    check(login.windows.missing.length === snapshot.windows.missing.length + 1 &&
+        login.windows.missing[0].id === snapshot.windows.live.get(19).id &&
+        login.windows.missing[0].tags.has('study') && login.windows.missing[0].profile.content.urls.length === 2 &&
+        JSON.stringify(login.windows.missing[1].profile.windows[0].tiling) === JSON.stringify(split),
+        'Keep live and parked layouts, tabs, shared marks and tiling, skipping marks without launchers');
     next.schedule(() => ({...snapshot, manual: NO_CONTEXT}));
     next.flush();
     check((await store(session).load()).manual === NO_CONTEXT, 'New choice wins');
@@ -150,10 +158,13 @@ try {
     check((await store(session).load()).deferred.length === 3, 'Forward-compatible resave');
     check(new TextDecoder().decode(file(2).load_contents(null)[1]) === 'damaged', 'Keep original damaged data');
     const fresh = store(other);
-    check(!await fresh.load(), 'A new login starts empty');
+    check(!await fresh.load(), 'Reading a new session directory alone never binds old windows');
     const history = await fresh.history();
     check(history.length === 1 && history[0].name === session && history[0].date, 'Explicit recovery list');
     check((await fresh.previous(session)).manual.key === 'work', 'Read earlier login on request');
+    const inherited = await fresh.startup();
+    check(inherited.windows.missing.length === partial.windows.missing.length &&
+        !inherited.windows.live.size, 'Skip incompatible records at login and preserve the original');
 
     // Keep an unreadable original even after more than two later commits.
     const future = JSON.stringify(newer);
@@ -196,6 +207,19 @@ try {
     fresh.flush();
     await pending;
     check((await store(other).load()).manual === NO_CONTEXT, 'Late write never replaces final flush');
+
+    const third = store('f00d-1.10');
+    const waiting = await third.startup();
+    check(waiting.inherited && !waiting.manual && waiting.windows.missing.length > 0,
+        'A temporary No context does not override the next login');
+    const empty = {manual: null, windows: {target: null, live: new Map(), missing: []}};
+    third.schedule(() => empty);
+    third.flush();
+    const cleared = await store('f00d-1.10').startup();
+    check(cleared && !cleared.inherited && !cleared.windows.missing.length,
+        'Remember removing the last window even before the first delayed save');
+    check(!await store('fade-1.11').startup(),
+        'Never resurrect marks from an older nonempty session');
 } finally {
     remove(root);
 }

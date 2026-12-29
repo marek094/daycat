@@ -1,9 +1,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {io} from './io.js';
-
-export {appKind} from './windowProtocols.js';
+import {io, listFiles} from './io.js';
 
 export async function accessible(state, cancel) {
     const file = Gio.File.new_for_uri(state.uri);
@@ -84,24 +82,10 @@ function viewerFile(paths, title) {
 
 async function pdf(window, cancel) {
     const directory = Gio.File.new_for_path(`/proc/${window.get_pid()}/fd`);
-    const entries = await io(directory, 'enumerate_children', ['standard::symlink-target',
-        Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, GLib.PRIORITY_DEFAULT], cancel);
-    const paths = new Set();
-    try {
-        for (let i = 0; i < 16; i++) {
-            const batch = await io(entries, 'next_files', [64, GLib.PRIORITY_DEFAULT], cancel);
-            if (!batch.length)
-                return viewerFile(paths, window.get_title());
-            for (const info of batch) {
-                const path = info.get_symlink_target();
-                if (path?.startsWith('/') && /\.pdf$/i.test(path))
-                    paths.add(path);
-            }
-        }
-        return null;
-    } finally {
-        await io(entries, 'close', [GLib.PRIORITY_DEFAULT], null);
-    }
+    const entries = await listFiles(directory, 'standard::symlink-target', cancel, 1024);
+    const paths = entries.map(info => info.get_symlink_target())
+        .filter(path => path?.startsWith('/') && /\.pdf$/i.test(path));
+    return viewerFile(new Set(paths), window.get_title());
 }
 
 // Xournal++ releases the file after loading it. Accept only the explicit
@@ -156,6 +140,11 @@ async function proc(pid, name, cancel) {
     return new TextDecoder().decode(bytes).trim();
 }
 
+export async function childPids(pid, cancel) {
+    const text = await proc(pid, `task/${pid}/children`, cancel);
+    return text.split(/\s+/).filter(id => /^\d+$/.test(id)).map(Number);
+}
+
 // Restore directories only. Never read or replay a terminal's commands.
 async function shellDirectory(pid, cancel) {
     const link = async name => {
@@ -173,11 +162,9 @@ async function shellDirectory(pid, cancel) {
 }
 
 async function directories(window, cancel) {
-    const children = async pid => (await proc(pid, `task/${pid}/children`, cancel))
-        .split(/\s+/).filter(id => /^\d+$/.test(id));
-    let pids = await children(window.get_pid());
+    let pids = await childPids(window.get_pid(), cancel);
     if (pids.length === 1 && await proc(pids[0], 'comm', cancel) === 'ptyxis-agent')
-        pids = await children(pids[0]);
+        pids = await childPids(pids[0], cancel);
     return Promise.all(pids.map(pid => shellDirectory(pid, cancel).catch(() => null)));
 }
 

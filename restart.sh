@@ -49,16 +49,7 @@ if gnome-extensions list --active | grep -Fxq "$uuid"; then
 fi
 
 gnome-extensions install --force "$bundle"
-if [[ $(cat "$installed/revision") != "$revision" || ! -f $installed/calendar.py || ! -f $installed/pomodoro.py ||
-      ! -f $installed/specializations/browser.py || ! -f $installed/specializations/browser_data.py ||
-      ! -f $installed/specializations/chromium/tabs.py || ! -f $installed/specializations/firefox/tabs.py ||
-      ! -f $installed/specializations/brave/close.py ||
-      ! -f $installed/prefs.js || ! -f $installed/app/$revision/prefs.js ||
-      ! -f $installed/app/$revision/extension.js ||
-      ! -f $installed/schemas/gschemas.compiled ]]; then
-    echo 'Could not verify the installed Daycat files.' >&2
-    exit 1
-fi
+python3 tests/bundle.py "$bundle" "$installed"
 echo "Installed Daycat build $revision."
 
 if ! grep -Fxq "$uuid" <<< "$extensions"; then

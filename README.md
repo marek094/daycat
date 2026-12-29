@@ -13,7 +13,7 @@ A daily timeline for the GNOME Shell top bar.
 - Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).
 - Press **Super** and use **🐈** beside Search to pick a context, **No context** or **Follow calendar**. The background matches the active tag.
 - Hover a window and click **🐈** beside **×** to mark it. Use **▾** for multiple tags from the last 30 days.
-- With WindowKeep, switch marked windows when a tagged event starts. [Context guide](#window-contexts-guide) · [Supported apps](#supported-apps-for-context-saving)
+- With WindowKeep, reopen marked windows at login and when a tagged event starts. [Context guide](#window-contexts-guide) · [Supported apps](#supported-apps-for-context-saving)
 - Choose Neon, Pastel, Monochrome or Adwaita under **⚙ → Interval colors**.
 - Check off events without changing your calendar.
 - Show live and recorded sessions from **GNOME Pomodoro**, **Focus Timer**, or both behind calendar events.
@@ -153,13 +153,15 @@ If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out 
 3. Hover over the PDF window and click **🐈 Research** beside **×**. Repeat for the browser window. Use **▾** to share a window across contexts. The menu includes tags from the last 30 days.
 4. **Save your work.** Choose **Teaching** from **Super → 🐈**. With WindowKeep enabled, Daycat closes windows marked only for Research. Shared and unmarked windows stay open. Choose **Research** again to [restore your windows](#supported-apps-for-context-saving).
 
-### Switch, pause and recover
+### How contexts work
 
-- **Follow calendar** switches when a tagged event starts. Gaps leave windows alone. A manual choice stays active until you select **Follow calendar** again.
-- **No context** asks all eligible marked windows to close. To pause switching and hide the controls instead, turn off **⚙ → Window contexts**.
-- **Remove a mark** by clicking the window’s checked badge. Closing a window yourself also removes its active mark. Other marks survive, and a context switch keeps all marks.
-- **Save marked windows** creates a separate WindowKeep layout. Daycat saves marks and window state automatically across `./restart.sh`.
-- **After signing in again**, choose **Super → 🐈 → Recover earlier session** and select a date. [Private local snapshots](docs/window-state.md) can contain document paths and browser URLs.
+- **Login** starts in **Follow calendar**. Only windows for the current tagged event reopen. If there’s a gap, Daycat waits for the next event or your choice under **Super → 🐈**.
+- **Switching** keeps shared and unmarked windows open. A manual choice lasts until you select **Follow calendar** or sign in again. Calendar gaps leave open windows alone.
+- **Closing a window yourself** removes its active mark. Other marks survive. Context switches, logout, reboot and power-off preserve marks.
+- **Tiling** restores the split, size and position where possible. Tiling Assistant can also reconnect compatible marked tiles on the same workspace and monitor.
+- **No context** closes eligible marked windows. Turn off **⚙ → Window contexts** to pause switching and hide the controls.
+
+Daycat saves automatically. **Save marked windows** creates a separate WindowKeep layout. For older saves, use **Super → 🐈 → Recover earlier session**. [Local snapshots](docs/window-state.md) may contain file paths and browser URLs.
 
 ### Help Daycat restore more apps
 

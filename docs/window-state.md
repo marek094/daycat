@@ -3,10 +3,11 @@
 ## Restarting and signing in
 
 - **Same GNOME Shell** — `./restart.sh` resumes your context choice, window marks and windows waiting to reopen. Daycat only binds a mark to the same compositor window and process. A reload alone does not repeat the last context switch.
-- **New login** — enable WindowKeep, press **Super → 🐈 → Recover earlier session**, then choose a timestamp. Daycat imports saved windows without assigning old marks to existing windows. The first import restores the saved selection if you have no marks or manual selection. Otherwise your current selection wins.
-- **Recovery** — windows for the active context reopen. Others wait for their context. **No context** leaves them waiting. During a calendar gap, explicit recovery opens windows recorded as live. Importing the same records again skips windows Daycat already tracks.
+- **Logout, reboot or power-off** — when GNOME confirms the exit, Daycat temporarily enters **No context**, saves the layout and lets GNOME close the windows. This keeps all marks. Closing a window yourself during normal use removes its active mark only.
+- **New login** — Daycat carries over recoverable windows from the last session and starts in **Follow calendar**. With WindowKeep ready, an event already in progress opens its marked windows. A gap opens nothing. Other windows wait for their tag. Old window IDs never bind to existing windows in the new session.
+- **Older sessions** — press **Super → 🐈 → Recover earlier session** and choose a timestamp to import additional windows. Daycat skips known IDs. If you have no marks or manual choice, it also imports the saved selection. **No context** keeps windows waiting. During a gap, explicit recovery can reopen windows recorded as live.
 
-Recovery uses the most recent available snapshot. Save your documents before switching. App state can lag a recent edit, tab change or move. Daycat cannot recreate unsaved work, terminal jobs, or private tabs. Without WindowKeep, marks can survive an extension reload, but a mark alone cannot relaunch a window.
+Recovery uses the most recent readable snapshot. A crash or sudden loss of power can skip the final save. Save your documents before switching. App state can lag a recent edit, tab change or move. Daycat cannot recreate unsaved work, terminal jobs or private tabs. Without WindowKeep, marks can survive an extension reload, but a mark alone cannot relaunch a window.
 
 ## Tiled windows
 

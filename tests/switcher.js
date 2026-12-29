@@ -1,6 +1,7 @@
 import GLib from 'gi://GLib';
 
 import {ContextSelection, NO_CONTEXT, WindowMarks} from '../extension/contexts.js';
+import {watchSessionEnd} from '../extension/sessionEnd.js';
 import {WindowSwitcher} from '../extension/switcher.js';
 
 function check(value, message) {
@@ -150,6 +151,23 @@ function fixture() {
     check(!opens.length, 'Disable cancels pending relaunches');
 }
 
+{
+    const {backend, switcher, makeWindow, closes} = fixture();
+    let refresh, prepared, finish;
+    backend.watch = (_window, changed) => { refresh = changed; };
+    backend.prepareClose = () => new Promise(resolve => { prepared = resolve; });
+    makeWindow(a);
+    switcher.switchTo(b);
+    await flush();
+    backend.capture = () => new Promise(resolve => { finish = resolve; });
+    refresh();
+    prepared(null);
+    await flush();
+    check(!closes.length, 'A pending document change invalidates a prepared close');
+    finish(null);
+    await flush();
+}
+
 for (const cancel of ['none', 'switch back', 'remove mark', 'disable', 'already closed']) {
     const {backend, switcher, marks, makeWindow, closes, errors} = fixture();
     const outgoing = makeWindow(a);
@@ -244,6 +262,8 @@ for (const cancel of ['none', 'switch back', 'remove mark', 'disable', 'already 
     await flush();
     check(!closes.length && skipped.length === 1 && skipped[0] === changed,
         'Only warn for outgoing windows without recoverable state');
+    check(!switcher.snapshot().live.get(changed.get_stable_sequence()).profile,
+        'A completed refresh with no safe launcher must not save the previous document for login');
     check(marks.has(shared, a.key) && !marks.has(unmarked, a.key), 'Other windows remain untouched');
     changed.closed();
     switcher.switchTo(c);
@@ -407,10 +427,91 @@ for (const cancel of ['none', 'switch back', 'remove mark', 'disable', 'already 
     await flush();
     backend.capture = () => new Promise(resolve => { finish = resolve; });
     refresh();
+    check(switcher.snapshot().live.get(live.get_stable_sequence()).profile.workspace === 2,
+        'Keep the last complete snapshot while its replacement is pending');
     live.closed();
     finish(null);
     await flush();
     check(switcher.snapshot().missing[0]?.profile.workspace === 2,
         'Closing during a refresh retains the last complete snapshot');
+}
+{
+    const before = fixture();
+    const work = before.makeWindow(a, c);
+    work.workspace = 2;
+    before.makeWindow(b);
+    await flush();
+    const saved = before.switcher.snapshot();
+    const {switcher, backend, opens, closes, marks, makeWindow} = fixture();
+    backend.ready = false;
+    const unrelated = makeWindow();
+    switcher.resume({target: null, live: new Map(), missing: [...saved.live.values()]}, [unrelated]);
+    const calendar = new ContextSelection();
+    calendar.update([], 65);
+    switcher.switchTo(calendar.target);
+    await flush();
+    check(!opens.length && !closes.length, 'A login in a calendar gap leaves all windows alone');
+    calendar.update([{start: 60, end: 70, text: 'Work: write'}], 65);
+    switcher.switchTo(calendar.target);
+    switcher.backendReady();
+    await flush();
+    check(!opens.length && switcher.snapshot().target === null, 'Wait for WindowKeep before applying the event');
+    backend.ready = true;
+    switcher.backendReady();
+    switcher.backendReady();
+    await flush();
+    check(opens.length === 1 && marks.has(opens[0], a.key) && marks.has(opens[0], c.key) &&
+        !marks.has(unrelated, a.key) && !closes.length, 'Open only the active tag once after a late backend');
+    switcher.switchTo(b);
+    await flush();
+    check(opens.length === 2 && marks.has(opens[1], b.key), 'Other contexts remain available on demand');
+}
+{
+    const {switcher, makeWindow, closes, opens} = fixture();
+    const chosen = new ContextSelection();
+    chosen.manual = a;
+    const first = makeWindow(a);
+    const shared = makeWindow(a, b);
+    await flush();
+    const listeners = new Map();
+    const bus = {
+        get_unique_name: () => ':1.23',
+        signal_subscribe(_sender, iface, signal, _path, _arg, _flags, callback) {
+            const id = signal ?? iface;
+            listeners.set(id, callback);
+            return id;
+        },
+        signal_unsubscribe: id => listeners.delete(id),
+    };
+    const changes = [];
+    const stop = watchSessionEnd(ending => {
+        changes.push(ending);
+        chosen.ending = ending;
+        switcher.switchTo(chosen.target, ending);
+    }, bus, bus);
+    const dialog = signal => listeners.get('org.gnome.SessionManager.EndSessionDialog')(
+        null, null, null, null, signal);
+    const power = start => listeners.get('PrepareForShutdown')(
+        null, null, null, null, null, new GLib.Variant('(b)', [start]));
+    dialog('Closed');
+    dialog('Canceled');
+    check(!changes.length && chosen.current === a, 'Dismissing the logout dialog changes nothing');
+    dialog('ConfirmedShutdown');
+    power(true);
+    check(changes.length === 1 && chosen.target === NO_CONTEXT && !chosen.current,
+        'Use temporary No context once on confirmed power-off');
+    power(false);
+    check(chosen.current === a, 'A cancelled shutdown restores the selection');
+    dialog('ConfirmedReboot');
+    listeners.get('SessionOver')();
+    first.closed();
+    shared.closed();
+    await flush();
+    const saved = switcher.snapshot();
+    check(!opens.length && !closes.length && saved.missing.length === 2 &&
+        saved.missing.every(r => r.tags.has(a.key)) && saved.missing[1].tags.has(b.key),
+        'GNOME closes windows on exit without erasing any mark or racing a Daycat close');
+    stop();
+    check(!listeners.size, 'Disconnect session watchers on extension disable');
 }
 print('Window switching tests passed');

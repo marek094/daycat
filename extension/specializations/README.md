@@ -14,7 +14,9 @@ Imagine two Firefox windows showing the same page. One contains research tabs an
 | Reach a calendar gap | Leave every window alone. |
 | Choose **No context** | Request a normal close for every eligible marked window. |
 | Close a window manually in a context | Remove only the active mark. Preserve other memberships. A Daycat-initiated close preserves all marks. |
-| Reload Daycat | Reattach marks to verified live windows without replaying a switch. Earlier logins require explicit recovery. |
+| Reload Daycat | Reattach marks to verified live windows without replaying a switch. |
+| Confirm logout, reboot or power-off | Preserve the last complete state and all marks. Let GNOME close the apps. |
+| Sign in again | Start in **Follow calendar**. Reopen saved windows only for the active tag. Never match old process IDs or window sequences to the new desktop. |
 
 ## Capture one window
 

@@ -1,7 +1,8 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {appKind, notebook, project, windowState} from '../extension/windowState.js';
+import {appKind} from '../extension/windowProtocols.js';
+import {notebook, project, windowState} from '../extension/windowState.js';
 
 function equal(actual, expected) {
     if (JSON.stringify(actual) !== JSON.stringify(expected))

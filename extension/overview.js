@@ -9,8 +9,9 @@ import {paintGradient, tagGradient} from './colors.js';
 import {color, contextMenu, ContextPicker} from './contextMenu.js';
 import {ContextSelection, WindowMarks} from './contexts.js';
 import {ContextStore} from './contextStore.js';
+import {watchSessionEnd} from './sessionEnd.js';
 import {WindowSwitcher} from './switcher.js';
-import {discoverWindowKeep} from './windowkeep.js';
+import {discoverWindowKeep, WINDOWKEEP} from './windowkeep.js';
 import {WindowLayouts} from './windowLayouts.js';
 
 const {CENTER} = Clutter.ActorAlign;
@@ -71,7 +72,7 @@ export async function loadContexts() {
     const report = message => Main.notifyError('Daycat window state', message);
     const store = new ContextStore(report);
     try {
-        return {store, snapshot: await store.load()};
+        return {store, snapshot: await store.startup()};
     } catch {
         report('Could not read the session folder. Saved files were left untouched.');
         return {store: null};
@@ -105,6 +106,23 @@ export class WindowContexts {
         this._containers = new WeakSet();
         if (paused)
             this._switcher.resume(paused.windows, global.get_window_actors().map(actor => actor.meta_window));
+        if (paused?.inherited)
+            this._save();
+        this._stopWatching = watchSessionEnd(ending => {
+            this._selection.ending = ending;
+            this._applyContext();
+            if (ending) {
+                // Commit the intact layout once. Titles, tabs and tile groups
+                // can disappear while GNOME tears down the desktop.
+                this._store?.schedule(() => this.snapshot());
+                this._store?.flush();
+            }
+        });
+        Main.layoutManager.connectObject('startup-complete', () => this._switcher.backendReady(), owner);
+        Main.extensionManager.connectObject('extension-state-changed', (_manager, extension) => {
+            if (extension.uuid === WINDOWKEEP)
+                this._switcher.backendReady();
+        }, owner);
         const sync = () => this._sync();
         Main.overview.connectObject('showing', sync, 'shown', sync, owner);
         global.workspace_manager.connectObject('active-workspace-changed', sync, owner);
@@ -122,12 +140,13 @@ export class WindowContexts {
     }
 
     _save() {
-        this._store?.schedule(() => this.snapshot());
+        if (!this._selection.ending)
+            this._store?.schedule(() => this.snapshot());
     }
 
     async _recover(name) {
         const saved = await this._store.previous(name);
-        if (!this._owner)
+        if (!this._owner || this._selection.ending)
             return;
         if (!saved)
             throw new Error('No readable checkpoint. The original files were kept.');
@@ -141,6 +160,7 @@ export class WindowContexts {
     }
 
     destroy() {
+        this._stopWatching();
         this._store?.flush();
         this._owner.destroy();
         this._owner = null;
@@ -157,7 +177,7 @@ export class WindowContexts {
     }
 
     _applyContext() {
-        this._switcher.switchTo(this._selection.target);
+        this._switcher.switchTo(this._selection.target, this._selection.ending);
         this._picker?.update();
         const context = this._selection.current;
         if (context?.label === this._context?.label && this._palette === this._agenda.palette)

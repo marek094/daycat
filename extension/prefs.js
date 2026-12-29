@@ -149,7 +149,7 @@ export default class DaycatPreferences extends ExtensionPreferences {
         const overview = new Adw.PreferencesGroup();
         const contexts = new Adw.SwitchRow({
             title: 'Window contexts',
-            subtitle: 'Switch marked windows by calendar tag. Daycat saves file paths and regular browser tab URLs locally.',
+            subtitle: 'Reopen marked windows by calendar tag, including at login. Daycat saves file paths and regular browser tab URLs locally.',
         });
         settings.bind('enable-contexts', contexts, 'active', Gio.SettingsBindFlags.DEFAULT);
         overview.add(contexts);

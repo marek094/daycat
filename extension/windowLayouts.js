@@ -5,11 +5,12 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {io, readLine} from './io.js';
 import {WINDOWKEEP, windowKeepAvailable} from './windowkeep.js';
 import {browserFrame, correctFrame, rememberFrame} from './windowGeometry.js';
 import {loadAssistant, placementProfile, planTile, tilePartners} from './tiling.js';
-import {encodeApplication, isBrowser} from './windowProtocols.js';
-import {accessible, appKind, windowState} from './windowState.js';
+import {appKind, encodeApplication, isBrowser} from './windowProtocols.js';
+import {accessible, childPids, windowState} from './windowState.js';
 
 function launcher(appId, current = null) {
     const app = Shell.AppSystem.get_default().lookup_app(appId);
@@ -132,22 +133,6 @@ async function restoreManager(extension) {
         ? RestoreManager : null;
 }
 
-// Some desktop entries launch a wrapper, e.g. Brave. Look only at the
-// launcher's direct child PIDs. Never read or replay its command line.
-function checkChild(pid, child, cancel, accept) {
-    const file = Gio.File.new_for_path(`/proc/${pid}/task/${pid}/children`);
-    file.load_contents_async(cancel, (source, result) => {
-        let contents;
-        try {
-            [, contents] = source.load_contents_finish(result);
-        } catch {
-            return; // Launcher exited or process information isn't available.
-        }
-        if (new TextDecoder().decode(contents).split(/\s+/).includes(String(child)))
-            accept();
-    });
-}
-
 function hasDialog(window) {
     let hasDialog = false;
     window.foreach_transient(() => {
@@ -164,18 +149,6 @@ function kindFor(window) {
 function sameProcess(window) {
     return global.get_window_actors().map(actor => actor.meta_window)
         .filter(w => w?.get_pid() === window.get_pid() && w.get_window_type() === Meta.WindowType.NORMAL);
-}
-
-function readLine(stream, cancel) {
-    return new Promise(resolve => {
-        stream.read_line_async(GLib.PRIORITY_DEFAULT, cancel, (source, result) => {
-            try {
-                resolve(source.read_line_finish_utf8(result)[0]);
-            } catch {
-                resolve(null);
-            }
-        });
-    });
 }
 
 export class WindowLayouts {
@@ -209,7 +182,11 @@ export class WindowLayouts {
             return {title: w.get_title(), size: [width, height], frame: [frame.width, frame.height],
                 time: wall - ((now - w.get_user_time()) >>> 0)};
         });
-        const state = await this._browserRequest({kind, pid, windows, target, previous: this._browserIds.get(window)});
+        const request = {kind, pid, windows, target, previous: this._browserIds.get(window)};
+        const helper = Gio.Subprocess.new(['/usr/bin/python3', '-I', '-B', this._browser],
+            Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
+        const [, json] = await io(helper, 'communicate_utf8', [JSON.stringify(request)], this._cancel);
+        const state = JSON.parse(json);
         if (state) {
             encodeApplication(appId, state); // validate before accepting helper output
             this._browserIds.set(window, {profile: state.profile, id: state.id});
@@ -217,19 +194,8 @@ export class WindowLayouts {
         return state;
     }
 
-    async _browserRequest(request) {
-        const helper = Gio.Subprocess.new(['/usr/bin/python3', '-I', '-B', this._browser],
-            Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
-        return new Promise(resolve => {
-            helper.communicate_utf8_async(JSON.stringify(request), this._cancel, (proc, result) => {
-                try {
-                    const [, json] = proc.communicate_utf8_finish(result);
-                    resolve(JSON.parse(json));
-                } catch {
-                    resolve(null);
-                }
-            });
-        });
+    get ready() {
+        return !Main.layoutManager._startingUp && this._available(Main.extensionManager.lookup(WINDOWKEEP));
     }
 
     _available(extension) {
@@ -315,12 +281,9 @@ export class WindowLayouts {
         const kind = kindFor(window);
         const signals = [];
         const track = (signal, callback) => signals.push(window.connect(signal, callback));
-        track('position-changed', save);
-        track('size-changed', save);
-        track('workspace-changed', save);
-        track('notify::minimized', save);
-        track('notify::maximized-horizontally', save);
-        track('notify::maximized-vertically', save);
+        for (const signal of ['position-changed', 'size-changed', 'workspace-changed',
+            'notify::minimized', 'notify::maximized-horizontally', 'notify::maximized-vertically'])
+            track(signal, save);
         track('unmanaging', () => {
             const profile = getProfile();
             if (profile)
@@ -386,11 +349,13 @@ export class WindowLayouts {
         if (!this._available(extension) ||
             window.get_window_type() !== Meta.WindowType.NORMAL || window.get_transient_for())
             return null;
-        const kind = kindFor(window);
         const id = appIdFor(window);
         const info = id?.endsWith('.desktop') && launcher(id, window);
         if (!info)
             return null;
+        // Only a registered desktop ID can encode and reopen app-specific
+        // data. A matching WM class alone is insufficient for a custom launcher.
+        const kind = appKind(id);
         let state = null;
         // Ptyxis shares a process across windows. Don't borrow another
         // window's shell directories when that mapping is ambiguous.
@@ -570,10 +535,11 @@ export class WindowLayouts {
                 if (!pid || pid === candidate || (newWindow && running.has(candidate))) {
                     super.watch(op, window);
                 } else {
-                    checkChild(pid, candidate, cancel, () => {
-                        if (this.operation === op && window.get_compositor_private())
+                    // A desktop entry can start a wrapper. Only accept its direct children.
+                    childPids(pid, cancel).then(children => {
+                        if (children.includes(candidate) && this.operation === op && window.get_compositor_private())
                             super.watch(op, window);
-                    });
+                    }, () => {}); // The launcher may already have exited.
                 }
             }
 

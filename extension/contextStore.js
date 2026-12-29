@@ -2,11 +2,10 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {decodeSession, encodeSession, FORMAT} from './contextState.js';
-import {io} from './io.js';
+import {io, listFiles} from './io.js';
 
 const MAX_BYTES = 8 * 1024 * 1024;
-const PRIORITY = GLib.PRIORITY_DEFAULT;
-const ATTRIBUTES = 'standard::name,standard::type,standard::size,time::modified';
+const ATTRIBUTES = 'standard::name,standard::type,standard::size,time::modified,time::modified-usec';
 
 // A fresh bus has a different GUID and a new Shell on the same bus has
 // a different unique name. Neither changes when the extension reloads.
@@ -14,32 +13,10 @@ export function shellSession(bus = Gio.DBus.session) {
     return `${bus.get_guid()}-${bus.get_unique_name().slice(1)}`;
 }
 
-async function entries(dir) {
-    let enumerator;
-    try {
-        enumerator = await io(dir, 'enumerate_children', [ATTRIBUTES,
-            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, PRIORITY], null);
-        const files = [];
-        while (true) {
-            const batch = await io(enumerator, 'next_files', [64, PRIORITY], null);
-            if (!batch.length)
-                return files;
-            files.push(...batch);
-        }
-    } catch (error) {
-        if (error.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
-            return [];
-        throw error;
-    } finally {
-        if (enumerator)
-            await io(enumerator, 'close', [PRIORITY], null);
-    }
-}
-
 // Read newest first. Only fully understood checkpoints qualify for rotation.
 // A failed read or a newer protocol must never destroy the original file.
 async function latest(dir) {
-    const files = (await entries(dir)).filter(info => /^\d{16}\.json$/.test(info.get_name()))
+    const files = (await listFiles(dir, ATTRIBUTES)).filter(info => /^\d{16}\.json$/.test(info.get_name()))
         .sort((a, b) => b.get_name().localeCompare(a.get_name()));
     const next = files.length ? Number(files[0].get_name().slice(0, 16)) + 1 : 1;
     let snapshot = null;
@@ -50,7 +27,7 @@ async function latest(dir) {
         try {
             if (info.get_file_type() !== Gio.FileType.REGULAR || info.get_size() > MAX_BYTES)
                 throw new Error('Invalid checkpoint file');
-            const [, bytes] = await io(file, 'load_contents', [], null);
+            const [, bytes] = await io(file, 'load_contents', []);
             const saved = decodeSession(dir.get_basename(), new TextDecoder('utf-8', {fatal: true}).decode(bytes));
             snapshot ??= saved;
             if (!saved.protectedSource)
@@ -85,8 +62,38 @@ export class ContextStore {
         return snapshot;
     }
 
+    async startup() {
+        const current = await this.load();
+        if (current || this._next !== 1)
+            return current;
+
+        // Only inherit the immediately preceding session. An empty save can
+        // mean the user deliberately removed the last mark.
+        const [last] = await this.history();
+        if (!last)
+            return null;
+        const saved = await this.previous(last.name);
+        if (!saved || saved.deferred.length)
+            this._report('Some earlier windows could not be read. The original session was kept.');
+        if (!saved)
+            return null;
+
+        // PIDs, compositor sequences and the last applied target expire at
+        // logout. Park every usable layout until the calendar has loaded.
+        const {live, missing} = saved.windows;
+        const pending = [...live.values(), ...missing].filter(record => record.profile);
+        if (!pending.length)
+            return null;
+        // Even a deletion before the first delayed write must be committed.
+        this._inherited = true;
+        return {
+            inherited: true, manual: null,
+            windows: {live: new Map(), missing: pending, target: null},
+        };
+    }
+
     async history() {
-        const sessions = (await entries(this._root)).filter(info =>
+        const sessions = (await listFiles(this._root, ATTRIBUTES)).filter(info =>
             info.get_file_type() === Gio.FileType.DIRECTORY && info.get_name() !== this._session &&
             /^[a-f0-9]+-[0-9.]+$/.test(info.get_name()));
         return sessions.map(info => ({name: info.get_name(), date: info.get_modification_date_time()}))
@@ -114,7 +121,7 @@ export class ContextStore {
     _checkpoint(snapshot) {
         if (!Number.isSafeInteger(this._next))
             throw new Error('Session storage is unavailable');
-        if (this._next === 1 && !snapshot.manual && !snapshot.windows.live.size &&
+        if (this._next === 1 && !this._inherited && !snapshot.manual && !snapshot.windows.live.size &&
             !snapshot.windows.missing.length && !snapshot.deferred?.length)
             return null;
         const text = encodeSession(this._session, snapshot);
@@ -141,7 +148,7 @@ export class ContextStore {
             const checkpoint = this._checkpoint(snapshot());
             if (checkpoint) {
                 const {file, bytes} = checkpoint;
-                await io(file, 'replace_contents', [bytes, null, false, Gio.FileCreateFlags.PRIVATE], null);
+                await io(file, 'replace_contents', [bytes, null, false, Gio.FileCreateFlags.PRIVATE]);
                 if (this._writing)
                     this._committed(checkpoint);
             }

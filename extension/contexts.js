@@ -29,13 +29,14 @@ export const NO_CONTEXT = Object.freeze({key: '', label: 'No context'});
 export class ContextSelection {
     calendar = null;
     manual = null;
+    ending = false;
 
     get current() {
-        return this.manual === NO_CONTEXT ? null : this.manual ?? this.calendar;
+        return this.target === NO_CONTEXT ? null : this.target;
     }
 
     get target() {
-        return this.manual ?? this.calendar;
+        return this.ending ? NO_CONTEXT : this.manual ?? this.calendar;
     }
 
     update(events, minute) {
