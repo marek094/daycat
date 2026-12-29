@@ -11,6 +11,32 @@ export class TaskStore {
         this._schema = source.lookup('org.gnome.shell.extensions.daycat', false);
         if (!this._schema)
             throw new Error('Daycat settings schema is missing');
+        this._panel = new Gio.Settings({
+            settings_schema: source.lookup('org.gnome.shell.extensions.daycat.preferences', false),
+        });
+    }
+
+    // Keep only one day of paint data. No titles, tags or IDs, and no
+    // preview events in the editable agenda or the window switcher.
+    savePreview(day, zone, events, palette) {
+        const colors = [...palette.gradients, palette.complete];
+        const rows = events.map(({start, end, gradient, completedGradient, done}) =>
+            [start, end, colors.indexOf(done ? completedGradient : gradient), done]);
+        const value = new GLib.Variant('(ssa(iiib))', [day, zone, rows]);
+        if (!this._panel.get_value('ruler-preview').equal(value))
+            this._panel.set_value('ruler-preview', value);
+    }
+
+    preview(day, zone, palette) {
+        const [date, timezone, rows] = this._panel.get_value('ruler-preview').deepUnpack();
+        if (date !== day || timezone !== zone)
+            return [];
+        const colors = [...palette.gradients, palette.complete];
+        return rows.filter(([start, end, index]) =>
+            start >= 0 && start < end && end <= 1440 && colors[index])
+            .map(([start, end, index, done]) => ({
+                start, end, done, gradient: colors[index], completedGradient: colors[index],
+            }));
     }
 
     _forDay(day) {

@@ -29,6 +29,10 @@
       <default>'bottom'</default>
       <summary>Edge of the ruler for minute ticks</summary>
     </key>
+    <key name="ruler-preview" type="(ssa(iiib))">
+      <default>('', '', [])</default>
+      <summary>Last local date, time zone and intervals to draw while Calendar starts</summary>
+    </key>
     <key name="show-focus-timer" type="b">
       <default>true</default>
       <summary>Show live and recorded sessions from Focus Timer</summary>

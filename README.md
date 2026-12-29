@@ -9,7 +9,7 @@ A daily timeline for the GNOME Shell top bar.
 - A cat tracks your chosen hours (default 07:00–22:00).
 - Click in 15-minute steps or type exact times (`09:07` or `0907`).
 - Place five-minute ticks at the top or bottom under **⚙ → Tick position**.
-- GNOME Calendar events sync live and stack when they overlap.
+- GNOME Calendar events sync live and stack when they overlap. A same-day restart shows the last ruler while Calendar loads.
 - Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).
 - Press **Super** and use **🐈** beside Search to pick a context, **No context** or **Follow calendar**. The background matches the active tag.
 - Hover a window and click **🐈** beside **×** to mark it. Use **▾** for multiple tags from the last 30 days.
@@ -155,8 +155,8 @@ If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out 
 
 ### How contexts work
 
-- **Login** starts in **Follow calendar**. Only windows for the current tagged event reopen. If there’s a gap, Daycat waits for the next event or your choice under **Super → 🐈**.
-- **Switching** keeps shared and unmarked windows open. A manual choice lasts until you select **Follow calendar** or sign in again. Calendar gaps leave open windows alone.
+- **Login** restores your last choice. A pinned tag reopens its windows immediately. **No context** keeps marked windows closed. **Follow calendar** checks which event is active now.
+- **Switching** keeps shared and unmarked windows open. Calendar gaps leave open windows alone. Choose **Follow calendar** to resume automatic switching.
 - **Closing a window yourself** removes its active mark. Other marks survive. Context switches, logout, reboot and power-off preserve marks.
 - **Tiling** restores the split, size and position where possible. Tiling Assistant can also reconnect compatible marked tiles on the same workspace and monitor.
 - **No context** closes eligible marked windows. Turn off **⚙ → Window contexts** to pause switching and hide the controls.

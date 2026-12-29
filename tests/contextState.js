@@ -140,8 +140,9 @@ try {
     const next = store(session);
     check((await next.startup()).manual.key === 'work', 'Read after immediate disable');
     const login = await store(other).startup();
-    check(login.inherited && !login.manual && login.windows.target === null && !login.windows.live.size,
-        'Start a new login in Follow calendar without stale live window identities');
+    check(login.inherited && login.manual.key === 'work' && login.manual.label === 'Work' &&
+        login.windows.target === null && !login.windows.live.size,
+        'Restore the chosen tag on a new login without stale live window identities');
     check(login.windows.missing.length === snapshot.windows.missing.length + 1 &&
         login.windows.missing[0].id === snapshot.windows.live.get(19).id &&
         login.windows.missing[0].tags.has('study') && login.windows.missing[0].profile.content.urls.length === 2 &&
@@ -210,8 +211,8 @@ try {
 
     const third = store('f00d-1.10');
     const waiting = await third.startup();
-    check(waiting.inherited && !waiting.manual && waiting.windows.missing.length > 0,
-        'A temporary No context does not override the next login');
+    check(waiting.inherited && waiting.manual === NO_CONTEXT && waiting.windows.target === null &&
+        waiting.windows.missing.length > 0, 'An explicit No context keeps windows parked on login');
     const empty = {manual: null, windows: {target: null, live: new Map(), missing: []}};
     third.schedule(() => empty);
     third.flush();
@@ -220,6 +221,29 @@ try {
         'Remember removing the last window even before the first delayed save');
     check(!await store('fade-1.11').startup(),
         'Never resurrect marks from an older nonempty session');
+
+    // GNOME exit temporarily switches the applied target to No context in
+    // every mode. The choice is independent of both that target and the marks.
+    const loginAfterExit = async (choice, windows) => {
+        third.schedule(() => ({manual: choice, windows: {...windows, target: ''}}));
+        third.flush();
+        return store('fade-1.11').startup();
+    };
+    const follow = await loginAfterExit(null, snapshot.windows);
+    check(follow.manual === null && follow.windows.target === null && follow.windows.missing.length,
+        'Follow calendar resolves the active event afresh after shutdown');
+    const pinned = await loginAfterExit(manual, empty.windows);
+    check(pinned.manual.key === 'work' && !pinned.windows.missing.length,
+        'Keep a pinned tag even without any recoverable windows');
+    const none = await loginAfterExit(NO_CONTEXT, empty.windows);
+    check(none.manual === NO_CONTEXT && !none.windows.missing.length,
+        'Keep an explicit No context with no windows');
+    const fourth = store('fade-1.11');
+    await fourth.startup();
+    fourth.schedule(() => empty);
+    fourth.flush();
+    check((await store('fade-1.11').load()).manual === null,
+        'Switching back to Follow calendar persists even before the first delayed save');
 } finally {
     remove(root);
 }

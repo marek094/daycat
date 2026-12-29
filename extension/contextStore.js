@@ -15,7 +15,7 @@ export function shellSession(bus = Gio.DBus.session) {
 
 // Read newest first. Only fully understood checkpoints qualify for rotation.
 // A failed read or a newer protocol must never destroy the original file.
-async function latest(dir) {
+async function latest(dir, readOnly = false) {
     const files = (await listFiles(dir, ATTRIBUTES)).filter(info => /^\d{16}\.json$/.test(info.get_name()))
         .sort((a, b) => b.get_name().localeCompare(a.get_name()));
     const next = files.length ? Number(files[0].get_name().slice(0, 16)) + 1 : 1;
@@ -30,6 +30,8 @@ async function latest(dir) {
             const [, bytes] = await io(file, 'load_contents', []);
             const saved = decodeSession(dir.get_basename(), new TextDecoder('utf-8', {fatal: true}).decode(bytes));
             snapshot ??= saved;
+            if (readOnly)
+                break; // Earlier sessions don't need a second copy for rotation.
             if (!saved.protectedSource)
                 valid.push(file);
             if (valid.length >= 2)
@@ -78,16 +80,17 @@ export class ContextStore {
         if (!saved)
             return null;
 
-        // PIDs, compositor sequences and the last applied target expire at
-        // logout. Park every usable layout until the calendar has loaded.
+        // Keep the user's choice, even with no windows. The applied target
+        // can be the temporary No context used at shutdown. Like PIDs and
+        // compositor sequences it belongs only to the previous login.
         const {live, missing} = saved.windows;
         const pending = [...live.values(), ...missing].filter(record => record.profile);
-        if (!pending.length)
+        if (!pending.length && !saved.manual)
             return null;
         // Even a deletion before the first delayed write must be committed.
         this._inherited = true;
         return {
-            inherited: true, manual: null,
+            inherited: true, manual: saved.manual,
             windows: {live: new Map(), missing: pending, target: null},
         };
     }
@@ -103,7 +106,7 @@ export class ContextStore {
     async previous(name) {
         if (name === this._session || !/^[a-f0-9]+-[0-9.]+$/.test(name))
             throw new Error('Invalid previous session');
-        const {snapshot} = await latest(this._root.get_child(name));
+        const {snapshot} = await latest(this._root.get_child(name), true);
         return snapshot;
     }
 

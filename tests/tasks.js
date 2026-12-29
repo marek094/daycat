@@ -1,6 +1,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {colorEvents, PALETTES} from '../extension/colors.js';
 import {TaskStore} from '../extension/tasks.js';
 
 if (GLib.getenv('GSETTINGS_BACKEND') !== 'memory')
@@ -66,6 +67,28 @@ const schemas = Gio.SettingsSchemaSource.new_from_directory(
 const schema = schemas.lookup('org.gnome.shell.extensions.daycat.preferences', false);
 const ruler = new Gio.Settings({settings_schema: schema});
 const preferences = new Gio.Settings({settings_schema: schema});
+const zone = 'Europe/Brussels';
+const events = colorEvents([
+    {start: 488, end: 523, id: 'a', text: 'Work: notes', done: false},
+    {start: 492, end: 580, id: 'b', category: 'Work', done: true},
+    {start: 700, end: 725, id: 'c', text: 'Personal', done: true},
+]);
+assertEqual(store.preview(day, zone, PALETTES.neon), []);
+store.savePreview(day, zone, events, PALETTES.neon);
+const nextLogin = new TaskStore(dir);
+const paint = ({start, end, done, gradient, completedGradient}) =>
+    [start, end, done, done ? completedGradient : gradient];
+const preview = nextLogin.preview(day, zone, PALETTES.neon);
+assertEqual(preview.map(paint), events.map(paint));
+assertEqual(preview.some(e => e.id || e.category || e.text), false);
+assertEqual(nextLogin.preview(tomorrow, zone, PALETTES.neon), []);
+assertEqual(nextLogin.preview(day, 'UTC', PALETTES.neon), []);
+assertEqual(nextLogin.preview(day, zone, PALETTES.pastel).map(paint),
+    colorEvents(events, PALETTES.pastel).map(paint));
+nextLogin.savePreview(day, zone, [], PALETTES.neon);
+assertEqual(store.preview(day, zone, PALETTES.neon), []);
+print('Daycat startup preview tests passed');
+
 assertEqual(preferences.get_int('start-hour'), 7);
 assertEqual(preferences.get_int('end-hour'), 22);
 assertEqual(preferences.get_string('palette'), 'neon');

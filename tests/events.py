@@ -256,4 +256,9 @@ with subprocess.Popen(['/usr/bin/python3', 'extension/calendar.py'], stdin=subpr
         test_pomodoros()
     finally:
         helper.stdin.close()
-        helper.wait(timeout=5)
+        try:
+            helper.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            # Popen.__exit__ otherwise waits forever if the startup watch failed.
+            helper.kill()
+            raise

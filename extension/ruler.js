@@ -65,10 +65,10 @@ export class Ruler {
         }
     }
 
-    update({events, pomodoros, range, palette}, selection, today) {
+    update({intervals, pomodoros, range, palette}, selection, today) {
         this._range = range;
         this._palette = palette;
-        this._lanes = range.lanes(events);
+        this._lanes = range.lanes(intervals);
         this._pomodoros = pomodoros;
         this._selected = selection;
         this._today = today;

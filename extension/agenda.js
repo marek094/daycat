@@ -267,9 +267,11 @@ export class Agenda {
 
     _showDate(date) {
         const day = dayKey(date);
+        const zone = date.get_timezone().get_identifier();
         this._date = date;
-        if (this.day !== day) {
+        if (this.day !== day || this._zone !== zone) {
             this.day = day;
+            this._zone = zone;
             this.eventsLoaded = false;
             this.events = [];
             this.pomodoros = [];
@@ -291,7 +293,8 @@ export class Agenda {
         if (!data.day && data.error) {
             this._target = null;
             this._name = 'Calendar unavailable';
-            this._updateHeader();
+            this._partial = true;
+            this._render();
             this._notify(data.error);
             return;
         }
@@ -506,6 +509,13 @@ export class Agenda {
     }
 
     _render() {
+        this.intervals = this.events;
+        if (!this._partial && this.day === dayKey(this._today)) {
+            if (this.eventsLoaded)
+                this._store.savePreview(this.day, this._zone, this.events, this.palette);
+            else
+                this.intervals = this._store.preview(this.day, this._zone, this.palette);
+        }
         this.tasks = [...this.events, ...this._local].sort((a, b) => a.start - b.start);
         this._updateHeader();
         const focus = global.stage.get_key_focus();
@@ -513,9 +523,11 @@ export class Agenda {
             this._entry.grab_key_focus();
         this._rows.destroy_all_children();
         this._scroll.visible = this.tasks.length > 0;
-        for (const task of this.tasks)
-            this._rows.add_child(this._taskRow(task));
-        this._highlight();
+        if (this._menu.isOpen) {
+            for (const task of this.tasks)
+                this._rows.add_child(this._taskRow(task));
+            this._highlight();
+        }
         this._onChange();
     }
 

@@ -12,7 +12,7 @@ import gi
 gi.require_version('ECal', '2.0')
 gi.require_version('EDataServer', '1.2')
 gi.require_version('ICalGLib', '3.0')
-from gi.repository import ECal, EDataServer as EDS, GLib, ICalGLib as ICal
+from gi.repository import ECal, EDataServer as EDS, GLib, GObject, ICalGLib as ICal
 from pomodoro import Pomodoro
 
 CALENDAR = EDS.SOURCE_EXTENSION_CALENDAR
@@ -75,6 +75,7 @@ class Calendar:
         self.registry = EDS.SourceRegistry.new_sync(None)
         self.notify = notify
         self.day = None
+        self.target = None
         self.clients = {}
         self.views = []
         self.pending = 0
@@ -114,8 +115,6 @@ class Calendar:
         self.finish = self.begin + timedelta(days=1)
         self.zone = ICal.Timezone.get_builtin_timezone(GLib.TimeZone.new_local().get_identifier()) or UTC
         self.unavailable = False
-        self.target = None
-        default = self.registry.ref_default_calendar()
         old_clients, self.clients = self.clients, {}
         start, end = (t.astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
                       for t in (self.begin, self.finish))
@@ -126,12 +125,16 @@ class Calendar:
                 continue
             uid = source.get_uid()
             try:
-                client = old_clients.get(uid) or ECal.Client.connect_sync(
-                    source, ECal.ClientSourceType.EVENTS, 1, None)
+                client = old_clients.get(uid)
+                if not client:
+                    # ECal's unsigned -1 skips the per-source network wait.
+                    # Read the local data now and follow updates as EDS syncs.
+                    client = ECal.Client.connect_sync(
+                        source, ECal.ClientSourceType.EVENTS, GLib.MAXUINT32, None)
+                    GObject.Object.connect(client, 'notify::online', self.changed)
+                    GObject.Object.connect(client, 'notify::readonly', self.changed)
                 client.set_default_timezone(self.zone)
                 self.clients[uid] = client
-                if default and uid == default.get_uid() and not client.is_readonly():
-                    self.target = uid
                 _, view = client.get_view_sync(query, None)
                 # The initial snapshot below already includes recurring instances.
                 view.set_flags(ECal.ClientViewFlags(0))
@@ -205,8 +208,11 @@ class Calendar:
             except GLib.Error:
                 failed = True
         events.sort(key=lambda e: (e['start'], e['end']))
-        target = self.clients.get(self.target)
-        name = target.get_source().get_display_name() if target else None
+        # A remote calendar can become writable after the first snapshot.
+        default = self.registry.ref_default_calendar()
+        target = self.clients.get(default.get_uid()) if default else None
+        self.target = default.get_uid() if target and not target.is_readonly() else None
+        name = default.get_display_name() if self.target else None
         return dict(day=str(self.day), events=events, target=self.target, name=name, partial=failed)
 
     def change(self, request):
