@@ -1,6 +1,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {colorEvents, createPalettes, PALETTES, tagGradient} from '../extension/colors.js';
 import {TaskStore} from '../extension/tasks.js';
 
 if (GLib.getenv('GSETTINGS_BACKEND') !== 'memory')
@@ -66,9 +67,60 @@ const schemas = Gio.SettingsSchemaSource.new_from_directory(
 const schema = schemas.lookup('org.gnome.shell.extensions.daycat.preferences', false);
 const ruler = new Gio.Settings({settings_schema: schema});
 const preferences = new Gio.Settings({settings_schema: schema});
+const zone = 'Europe/Brussels';
+const events = colorEvents([
+    {start: 488, end: 523, id: 'a', text: 'Work: notes', done: false},
+    {start: 492, end: 580, id: 'b', category: 'Work', done: true},
+    {start: 700, end: 725, id: 'c', text: 'Personal', done: true},
+]);
+assertEqual(store.preview(day, zone, PALETTES.neon), []);
+store.savePreview(day, zone, events, PALETTES.neon);
+const nextLogin = new TaskStore(dir);
+const paint = ({start, end, done, gradient}) => [start, end, done, gradient];
+const preview = nextLogin.preview(day, zone, PALETTES.neon);
+assertEqual(preview.map(paint), events.map(paint));
+assertEqual(preview.some(e => e.id || e.category || e.text), false);
+assertEqual(nextLogin.preview(tomorrow, zone, PALETTES.neon), []);
+assertEqual(nextLogin.preview(day, 'UTC', PALETTES.neon), []);
+assertEqual(nextLogin.preview(day, zone, PALETTES.pastel).map(paint),
+    colorEvents(events, PALETTES.pastel).map(paint));
+nextLogin.savePreview(day, zone, [], PALETTES.neon);
+assertEqual(store.preview(day, zone, PALETTES.neon), []);
+print('Daycat startup preview tests passed');
+
+// Tags that initially choose the same color keep their distinct assignments
+// even if only one is scheduled on the next login.
+const tags = Array.from({length: 8}, (_, i) => ({category: `Project ${i}`}));
+const first = createPalettes(ruler);
+const colors = colorEvents(tags, first.neon).map(event => event.gradient);
+const saved = preferences.get_value('tag-color-slots').deepUnpack();
+assertEqual(Object.keys(saved).length, tags.length);
+assertEqual(Object.keys(saved).every(key => /^[0-9a-f]{64}$/.test(key)), true);
+const restored = createPalettes(preferences);
+for (const [i, tag] of tags.entries()) {
+    const key = tag.category.toLowerCase();
+    assertEqual(tagGradient(key, restored.neon), colors[i]);
+    assertEqual(colorEvents([tag], restored.neon)[0].gradient, colors[i]);
+    const index = first.neon.gradients.indexOf(colors[i]);
+    assertEqual(tagGradient(key, restored.pastel), restored.pastel.gradients[index]);
+}
+print('Daycat tag color persistence tests passed');
+
 assertEqual(preferences.get_int('start-hour'), 7);
 assertEqual(preferences.get_int('end-hour'), 22);
 assertEqual(preferences.get_string('palette'), 'neon');
+assertEqual(preferences.get_boolean('enable-contexts'), true);
+assertEqual(preferences.get_boolean('click-contexts'), true);
+assertEqual(preferences.set_boolean('click-contexts', false), true);
+assertEqual(ruler.get_boolean('click-contexts'), false);
+assertEqual(ruler.get_boolean('enable-contexts'), true);
+assertEqual(preferences.set_boolean('enable-contexts', false), true);
+assertEqual(ruler.get_boolean('enable-contexts'), false);
+assertEqual(new Gio.Settings({settings_schema: schema}).get_boolean('enable-contexts'), false);
+preferences.reset('enable-contexts');
+assertEqual(ruler.get_boolean('enable-contexts'), true);
+assertEqual(new Gio.Settings({settings_schema: schema}).get_boolean('click-contexts'), false);
+preferences.reset('click-contexts');
 assertEqual(preferences.set_int('start-hour', 0), true);
 assertEqual(preferences.set_int('end-hour', 24), true);
 assertEqual(ruler.get_int('start-hour'), 0);
@@ -89,4 +141,4 @@ assertEqual(new Gio.Settings({settings_schema: schema}).get_string('tick-positio
 preferences.reset('tick-position');
 assertEqual(changes, ['top', 'bottom']);
 assertEqual(store.read(tomorrow), edited);
-print('Ruler preference tests passed');
+print('Daycat preference tests passed');

@@ -9,11 +9,23 @@
     box-shadow: none;
 }
 
+#panel .panel-button.daycat-interval {
+    border-radius: 999px;
+}
+
+#panel .panel-button.daycat-interval:hover {
+    box-shadow: inset 0 0 0 100px rgba(255, 255, 255, 0.40);
+}
+
 .daycat-cat {
     font-family: "Noto Color Emoji";
     font-size: 26px;
     font-weight: normal;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+}
+
+.daycat-cat:hover {
+    text-shadow: none;
 }
 
 /* Reuse the Shell theme's menu, entry and checkbox colours. */
@@ -78,3 +90,30 @@
 .daycat-row .daycat-when:selected { background-color: rgba(235, 165, 64, 0.21); }
 .daycat-row .daycat-action StIcon { icon-size: 14px; }
 .daycat-notice { padding: 0 6px; }
+
+.daycat-context {
+    color: white;
+    background-color: rgba(25, 25, 29, 0.94);
+    border: 2px solid rgba(255, 255, 255, 0.26);
+    border-radius: 20px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    padding: 1px;
+    font-weight: bold;
+    font-size: 0.95em;
+}
+.daycat-context-toggle, .daycat-context-more { padding: 6px 9px; border-radius: 20px; }
+.daycat-context-toggle:hover, .daycat-context-more:hover,
+.daycat-context-toggle:focus, .daycat-context-more:focus { background-color: #505057; }
+.daycat-context-content { spacing: 6px; }
+.daycat-context-emoji { font-family: "Noto Color Emoji"; font-weight: normal; }
+.daycat-context StIcon { icon-size: 15px; }
+.daycat-context-heading { padding: 5px 14px 0; font-weight: bold; }
+.daycat-context-status { padding: 2px 14px 8px; font-size: 0.9em; }
+.daycat-context-list { width: 252px; max-height: 284px; }
+.daycat-context-choice { border-radius: 9px; padding: 8px 14px; }
+.daycat-context-choice:hover, .daycat-context-choice:focus { background-color: rgba(144, 148, 157, 0.2); }
+.daycat-context-dot { width: 10px; height: 10px; border-radius: 5px; }
+
+.daycat-context-picker { padding: 7px 12px; }
+.daycat-context-picker:hover, .daycat-context-picker:focus,
+.daycat-context-picker:active { background-color: #434349; }

@@ -1,7 +1,7 @@
 import GLib from 'gi://GLib';
 
-import {PALETTES, colorEvents, eventTag} from '../extension/colors.js';
-import {FULL_DAY, STEP, TimeRange, dayKey, digits, overlaps, panelPadding, parseTime, time} from '../extension/timeline.js';
+import {PALETTES, colorEvents, createPalettes, eventTag, swatch, tagGradient} from '../extension/colors.js';
+import {FULL_DAY, STEP, TimeRange, dayKey, digits, intervalAt, overlaps, panelPadding, parseTime, time} from '../extension/timeline.js';
 
 const ruler = new TimeRange(7, 22);
 
@@ -95,6 +95,26 @@ equal(ruler.lanes(events), [
 ]);
 equal(ruler.lanes([]), []);
 
+// Hit the painted strip in both tick orientations, even when an untagged
+// appointment sits directly above a launcher. Never spill into its neighbor.
+for (const unit of [1, 2]) {
+    for (const flip of [false, true]) {
+        const row = i => (flip ? 12 - i * 6 : 14 + i * 6) * unit;
+        const bars = [
+            {event: 'first', x: 0, y: row(0), width: 40, height: 5 * unit},
+            {event: 'next', x: 40, y: row(0), width: 1, height: 5 * unit},
+            {event: 'untagged', x: 12, y: row(1), width: 20, height: 5 * unit},
+        ];
+        equal(intervalAt(bars, 20, row(0) + 2 * unit, unit), bars[0]);
+        equal(intervalAt(bars, 20, row(1) + 2 * unit, unit), bars[2]);
+        equal(intervalAt(bars, 0, row(0) - unit, unit), bars[0]);
+        equal(intervalAt(bars, 39.9, row(0), unit), bars[0]);
+        equal(intervalAt(bars, 40, row(0), unit), bars[1]);
+        equal(intervalAt(bars, 41, row(0), unit), null);
+        equal(intervalAt(bars, 20, 0, unit), null);
+    }
+}
+
 // Overlapping events without tags get distinct colors while space permits.
 const meetings = ['a', 'g', 'm', 's'].map((id, i) => ({
     id, start: 410 + i * 15, end: 500, done: false,
@@ -126,7 +146,7 @@ for (const palette of Object.values(PALETTES)) {
     const [tennis, work, run, other] = colorEvents(tagged, palette);
     const [later] = colorEvents([{id: 'another day', text: 'Team: Walk', category: 'sport'}], palette);
     equal(tennis.gradient, run.gradient);
-    equal(tennis.gradient, run.completedGradient);
+    equal(tennis.gradient, tagGradient('sport', palette));
     equal(tennis.gradient, later.gradient);
     equal(tennis.gradient === work.gradient, false);
     equal(other.gradient === work.gradient || other.gradient === tennis.gradient, false);
@@ -137,6 +157,51 @@ for (const palette of Object.values(PALETTES)) {
     sportColors.add(tennis.gradient);
 }
 equal(sportColors.size, 4);
+
+// Exercise the actual RGB values on a full day, including completed events,
+// unrelated events far apart on the ruler and similar-looking category names.
+for (const name of Object.keys(PALETTES)) {
+    const palette = createPalettes()[name];
+    equal(palette.gradients.length, 16);
+    equal(new Set(palette.gradients.map(swatch)).size, 16);
+    // Touching bars need a visible change, even if they share a tag.
+    for (const gradient of palette.gradients) {
+        const end = gradient.at(-1);
+        for (const [start] of palette.gradients) {
+            const differs = [0, 8, 16].some(shift =>
+                Math.abs(((start >> shift) & 255) - ((end >> shift) & 255)) >= 25);
+            if (!differs)
+                throw new Error(`${name} ends too close to a start: ${end.toString(16)} → ${start.toString(16)}`);
+        }
+    }
+    const tags = Array.from({length: 8}, (_, i) => ({category: `Tag ${i}`}));
+    const singles = tags.map(tag => colorEvents([tag], palette)[0]);
+    equal(new Set(singles.map(event => event.gradient)).size, 8);
+    equal(singles.every(event => palette.gradients.slice(0, 8).includes(event.gradient)), true);
+    equal(colorEvents(tags, palette), singles);
+
+    for (const tagCount of [0, 4, 8, 16]) {
+        const palette = createPalettes()[name];
+        const day = Array.from({length: 16}, (_, i) => ({
+            id: `day-${i}`, start: i * 60, end: i * 60 + 15, done: i % 2 === 0,
+            text: i < tagCount ? `Project ${i}: Review` : 'Meeting',
+        }));
+        const bars = colorEvents(day, palette);
+        equal(new Set(bars.map(event => event.gradient.join(','))).size, day.length);
+        const families = bars.slice(0, 8).map(bar => palette.gradients.indexOf(bar.gradient) % 8);
+        if (tagCount <= 8)
+            equal(new Set(families).size, 8);
+        equal(colorEvents(day, palette), bars);
+        const reversed = day.slice(0, tagCount).reverse();
+        equal(colorEvents(reversed, palette), bars.slice(0, tagCount).reverse());
+    }
+}
+const busyDay = Array.from({length: 40}, (_, i) => ({category: `Busy ${i}`}));
+const busy = colorEvents(busyDay);
+equal(new Set(busy.map(bar => bar.gradient)).size, 16);
+equal(colorEvents(busyDay), busy);
+for (const bar of busy)
+    equal(bar.gradient, tagGradient(eventTag(bar), PALETTES.neon));
 for (const rgb of PALETTES.monochrome.gradients.flat()) {
     equal(rgb >> 16, rgb & 255);
     equal((rgb >> 8) & 255, rgb & 255);

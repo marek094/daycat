@@ -46,7 +46,7 @@ if __name__ == '__main__':
     path = bindings()
     if dest.exists():
         shutil.rmtree(dest)
-    dest.mkdir()
+    dest.mkdir(parents=True)
     if path:
         for lib in path.glob('*.typelib'):
             shutil.copyfile(lib, dest / lib.name)

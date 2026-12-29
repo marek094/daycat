@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "session": "abcdef-1.23",
+  "savedAt": 1798469489000,
+  "manual": {"key": "work", "label": "Work"},
+  "target": "work",
+  "records": [
+    {
+      "id": "fc965d97-e04a-4822-a6cf-dbe0bdeb3568",
+      "tags": [["work", "Work"], ["study", "Study"]],
+      "live": {"sequence": 12, "pid": 1100},
+      "layout": null,
+      "application": null
+    },
+    {
+      "id": "3c5fa593-3665-4125-8ac4-1e370dd20e85",
+      "tags": [["study", "Study"]],
+      "live": null,
+      "application": {
+        "appId": "brave-browser.desktop",
+        "version": 1,
+        "data": {"kind": "brave", "profile": "Default", "id": 5, "urls": ["https://example.org/reading", "file:///tmp/notes.pdf"]}
+      },
+      "layout": {
+        "schemaVersion": 1,
+        "provider": "shell-heuristic-v1",
+        "id": "1e696b52-b456-4157-a5c2-78fcb9aaf1ff",
+        "name": "Study",
+        "createdAt": "2026-12-28T07:00:00.000Z",
+        "login": "fixture",
+        "layout": "test-monitor",
+        "workspaceCount": 4,
+        "activeWorkspace": 0,
+        "monitors": [{
+          "index": 0, "connector": "test", "scale": 1,
+          "geometry": {"x": 0, "y": 0, "width": 1600, "height": 900},
+          "workArea": {"x": 0, "y": 32, "width": 1600, "height": 868}
+        }],
+        "windows": [{
+          "id": "ed715903-8866-44c9-90f4-4ba66d15d78d",
+          "appId": "brave-browser.desktop", "wmClass": "brave-browser", "wmClassInstance": "brave-browser",
+          "title": "", "command": null, "stableSequence": 20, "pid": 1200, "type": 0,
+          "workspace": 1, "monitor": 0, "stacking": 0,
+          "relative": {"x": 0.1, "y": 0, "width": 0.5, "height": 0.5},
+          "absolute": {"test-monitor": {"x": 160, "y": 32, "width": 800, "height": 434}},
+          "maximized": 0, "tile": "normal", "above": false, "sticky": false,
+          "skipTaskbar": false, "fullscreen": false, "minimized": false, "transient": false
+        }]
+      }
+    }
+  ],
+  "deferred": []
+}

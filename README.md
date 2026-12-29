@@ -6,11 +6,13 @@ A daily timeline for the GNOME Shell top bar.
 
 ## Features
 
-- A cat tracks your chosen hours (default 07:00–22:00).
-- Click in 15-minute steps or type exact times (`09:07` or `0907`).
+- The orange cat tracks the time (default 07:00–22:00). A [ghost cat](#reading-the-cats) marks a pinned context.
+- Click a time to schedule in 15-minute steps or type exact times (`09:07` or `0907`).
 - Place five-minute ticks at the top or bottom under **⚙ → Tick position**.
-- GNOME Calendar events sync live and stack when they overlap.
+- GNOME Calendar events sync live and stack when they overlap. A same-day restart shows the last ruler while Calendar loads.
 - Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).
+- Group windows by [calendar tag](#window-contexts-guide). Switch from the ruler or press **Super** and use **🐈** beside Search.
+- With WindowKeep, preview how many windows would close or reopen. Restore [supported apps](#supported-apps-for-context-saving) at login or when an event starts.
 - Choose Neon, Pastel, Monochrome or Adwaita under **⚙ → Interval colors**.
 - Check off events without changing your calendar.
 - Show live and recorded sessions from **GNOME Pomodoro**, **Focus Timer**, or both behind calendar events.
@@ -41,6 +43,41 @@ cd daycat
 Follow any first-run instructions. Rerun `./restart.sh` after updating.
 
 With Dash to Panel, set **Center box → Monitor Center** and move **Date menu** to the right.
+
+### Window contexts and WindowKeep (optional)
+
+Daycat lets you group windows by calendar tag. Add [WindowKeep](https://github.com/rithakith/windowkeep) on GNOME 50 Wayland to close and reopen marked windows across monitors and workspaces. [Set up your first context](#window-contexts-guide).
+
+Daycat requests a normal close and respects save prompts. **Save your work first.** If the contents can’t be identified, Daycat still closes the window and relaunches the app on return. Windows without a usable launcher stay open.
+
+#### Supported apps for context saving
+
+| App | What Daycat restores on a context switch |
+| --- | --- |
+| Brave, Google Chrome, Mozilla Firefox (including ESR) | Web and local file tabs in their original order and profile. Private tabs, form data and browsing history are excluded. |
+| VS Code and VS Code Insiders | Local project folder. VS Code handles editor recovery. |
+| GNOME Files (Nautilus) | Local folders, each in a separately marked window. |
+| Document Viewer (Papers or Evince) | The open local PDF. |
+| Xournal++ | Saved `.xopp` notebook. |
+| Ptyxis and GNOME Terminal | Tab working directories in fresh shells. Running jobs and scrollback are lost. |
+| GNOME Console, Ghostty, kitty, Alacritty and other apps with a usable launcher | App launch and window placement only. |
+
+Want Daycat to restore more of your app’s state? See [Writing a Daycat specialization](extension/specializations/README.md).
+
+Daycat passes saved URLs as launch arguments. Recent tab changes may be missing until the browser saves its session. Firefox requires `liblz4-1`.
+
+Brave keeps your manual close warning. During a switch, Daycat confirms **Close all tabs?** only when GNOME accessibility (`gir1.2-atspi-2.0`) identifies the marked window and its new prompt.
+
+#### Preview window contexts
+
+Try Daycat and WindowKeep in a temporary desktop on GNOME 50 Wayland with Dash to Panel and Node.js.
+
+```sh
+git submodule update --init external/windowkeep
+./symulate.sh --windowkeep
+```
+
+Open **WindowKeep Test** from the panel. Create a tagged event like `Work: Review` to try marking windows. Closing the preview discards its layouts. Use fixed workspaces on GNOME 50.1.
 
 ### GNOME Pomodoro and Focus Timer (optional)
 
@@ -81,3 +118,90 @@ sudo apt install evolution-ews-core
 3. Open **GNOME Calendar** and select your Microsoft calendar. Once events appear there, they’ll also appear in Daycat.
 
 **Ubuntu 24.04 LTS (GNOME 46)** does not provide `evolution-ews-core`. Microsoft 365 calendar sync in Online Accounts arrived in [GNOME 47](https://release.gnome.org/47/). Skip the command above on 24.04. Daycat can still display calendars already visible in GNOME Calendar.
+
+## Window contexts guide
+
+A context groups windows by calendar tag. `Research: Read paper` today and `Research: Write notes` tomorrow share the same windows. You can mark one browser window for **Research**, another for **Teaching**, and leave chat unmarked so it stays open all day.
+
+### Turn contexts on
+
+1. **Shift-click** the ruler and open **⚙ Daycat preferences**. **Window contexts** and **Click intervals to switch contexts** are on by default.
+2. To close and reopen windows automatically, enable **WindowKeep** in GNOME Extensions on **GNOME 50 Wayland**. On GNOME 50.1, choose fixed workspaces in **Settings → Multitasking**. You can still mark windows and pick contexts without WindowKeep.
+
+<details>
+<summary>Install WindowKeep from the Daycat checkout</summary>
+
+With Node.js installed, run these commands from the Daycat folder.
+
+```sh
+git submodule update --init external/windowkeep
+make -C external/windowkeep pack
+gnome-extensions install external/windowkeep/dist/windowkeep@rithakith.github.io.shell-extension.zip
+```
+
+If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out and back in once. Then enable it.
+
+</details>
+
+### Try two contexts
+
+1. In GNOME Calendar, create `Research: Read paper` and `Teaching: Prepare class` as timed events today. Leave categories blank so Daycat uses the text before the colon. The first category takes priority if you set one. Tags ignore capitalization.
+2. Press **Super**, click **🐈** beside Search and choose **Research**. The overview takes on the tag’s color.
+3. Hover over a window and click **+ 🐈 Research** beside **×**. A checkmark means it belongs to Research. Click again to remove it, or use **▾** to share it with Teaching. The menu includes tags from the last 30 days.
+
+| Choose a context | Mark a window or share it |
+| --- | --- |
+| ![The overview menu with Follow calendar selected and Teaching and Research available](docs/contexts/picker.png) | ![Add the window to Research beside the close button](docs/contexts/mark.png)<br>![The window belongs to Research. Check Teaching to share it.](docs/contexts/tags.png) |
+
+**Save your work before switching.** Choose **Teaching** and mark a different window. With WindowKeep, Daycat closes marked windows that don’t belong to the new context and [reopens its saved windows](#supported-apps-for-context-saving). Shared and unmarked windows stay open.
+
+### Reading the cats
+
+**The orange cat shows the time.** Here, **Follow calendar** has selected Teaching. Outside your displayed hours, the cat rests at the nearest end of the ruler.
+
+![The orange cat tracks the current time on the active Teaching interval](docs/contexts/active.png)
+
+**Hover to preview.** The label shows how many windows Daycat expects to close and reopen. Here, clicking Research would close one Teaching window and reopen one Research window.
+
+![Research runs from 16:00 to 17:00. The preview says Close 1 · Reopen 1.](docs/contexts/preview.png)
+
+**Click the Research interval to pin it.** The ghost cat sits on that interval. The orange cat fades and keeps moving. Clicking another Research interval moves the ghost and keeps the same windows.
+
+![The ghost marks the pinned Research interval while the faded orange cat tracks time in Teaching](docs/contexts/pinned.png)
+
+**Click either cat or the pinned interval to resume Follow calendar.** Hover over the faded cat to see its white outline and the context you’ll return to.
+
+![The orange cat is outlined on hover. Clicking it will resume Teaching.](docs/contexts/resume.png)
+
+When you pin a tag from **Super → 🐈**, the ghost appears on the nearest matching interval visible today. If there’s no match, only the faded orange cat appears. You can still click it to resume the calendar.
+
+**Shift-click** opens the agenda. Drag off a cat or interval before releasing to cancel a switch. Turn off **Click intervals to switch contexts** to keep ruler clicks for the agenda and use the overview to switch.
+
+### How contexts work
+
+Daycat remembers your choice across restarts and logins. Press **Super → 🐈** to change it.
+
+| Choice | What happens |
+| --- | --- |
+| **Follow calendar** | Daycat checks the current event at login and switches as tagged events start. Gaps leave windows alone. |
+| **A pinned tag** | Daycat switches immediately, stays on that tag after the event ends and reopens its windows at login. |
+| **No context** | Daycat closes marked windows it can relaunch and keeps them closed at login. Unmarked windows stay open. Calendar events won’t trigger a switch. |
+
+When tagged events overlap, **Follow calendar** picks the one that started most recently. For equal starts, the shorter event wins. When it ends, Daycat returns to the earlier event if it’s still running.
+
+Turn off **⚙ → Window contexts** to pause switching and hide the controls. Your saved marks stay on disk.
+
+### Saving and restoring windows
+
+- Closing a window yourself removes its mark for the active context. Other marks survive. Switching contexts, logging out and rebooting preserve marks.
+- For a split view, tile two windows with **Super+←** and **Super+→**, adjust the divider and mark both. Daycat restores the workspace, position, size and split where possible. Ubuntu Tiling Assistant can reconnect compatible marked tiles on the same monitor and workspace.
+- If a restore is incomplete, expand the notification to retry missing windows. **Report issue…** opens a GitHub draft with the affected app names for you to review.
+- Daycat saves automatically. **Save marked windows** creates a separate WindowKeep layout for the current context. Use **Super → 🐈 → Recover earlier session** for older [local snapshots](docs/window-state.md), which can contain file paths and browser URLs.
+
+### Help Daycat restore more apps
+
+Missing your favorite app? Contributions from you and your coding agent are welcome.
+
+- Read the [specialization guide](extension/specializations/README.md) before adding a helper in `extension/specializations/`. See [Firefox](extension/specializations/firefox/) for an example.
+- [`extension/`](extension/) — Connect capture and reopening in `windowState.js` and `windowLayouts.js`. Register the app’s [versioned save format](docs/window-state.md#compatibility-contract) in `windowProtocols.js`.
+- [`tests/`](tests/) — Add a restore test with fictional paths and URLs. Run `make test` before opening a pull request.

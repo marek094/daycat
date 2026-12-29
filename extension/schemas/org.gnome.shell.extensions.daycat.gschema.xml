@@ -21,6 +21,10 @@
       <default>'neon'</default>
       <summary>Colors for calendar and focus intervals</summary>
     </key>
+    <key name="tag-color-slots" type="a{su}">
+      <default>{}</default>
+      <summary>Remember each calendar tag’s gradient by its fingerprint</summary>
+    </key>
     <key name="tick-position" type="s">
       <choices>
         <choice value="bottom"/>
@@ -29,6 +33,10 @@
       <default>'bottom'</default>
       <summary>Edge of the ruler for minute ticks</summary>
     </key>
+    <key name="ruler-preview" type="(ssa(iiib))">
+      <default>('', '', [])</default>
+      <summary>Last local date, time zone and intervals to draw while Calendar starts</summary>
+    </key>
     <key name="show-focus-timer" type="b">
       <default>true</default>
       <summary>Show live and recorded sessions from Focus Timer</summary>
@@ -36,6 +44,14 @@
     <key name="show-gnome-pomodoro" type="b">
       <default>true</default>
       <summary>Show live and recorded sessions from GNOME Pomodoro</summary>
+    </key>
+    <key name="enable-contexts" type="b">
+      <default>true</default>
+      <summary>Enable window contexts in the overview</summary>
+    </key>
+    <key name="click-contexts" type="b">
+      <default>true</default>
+      <summary>Switch contexts by clicking tagged intervals on the ruler</summary>
     </key>
   </schema>
   <schema id="org.gnome.shell.extensions.daycat">

@@ -1,0 +1,346 @@
+import Clutter from 'gi://Clutter';
+import Graphene from 'gi://Graphene';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {WindowPreview} from 'resource:///org/gnome/shell/ui/windowPreview.js';
+
+import {paintGradient, tagGradient} from './colors.js';
+import {color, contextMenu, ContextPicker} from './contextMenu.js';
+import {ContextSelection, WindowMarks, withWindowCounts} from './contexts.js';
+import {ContextStore} from './contextStore.js';
+import {showRestoreNotice} from './restoreNotice.js';
+import {watchSessionEnd} from './sessionEnd.js';
+import {WindowSwitcher} from './switcher.js';
+import {discoverWindowKeep, WINDOWKEEP} from './windowkeep.js';
+import {WindowLayouts} from './windowLayouts.js';
+
+const {CENTER} = Clutter.ActorAlign;
+
+function overviewTint({x, y, width, height}, gradient) {
+    // The ruler gradient only varies horizontally. Stretch one row across the
+    // monitor to avoid allocating a full-resolution surface on large displays.
+    const tint = new St.DrawingArea({
+        x, y, width, height: 1, scale_y: height, opacity: 85, reactive: false,
+    });
+    tint.connect('repaint', area => {
+        const cr = area.get_context();
+        try {
+            paintGradient(cr, gradient, 0, 0, ...area.get_surface_size());
+        } finally {
+            cr.$dispose();
+        }
+    });
+    Main.layoutManager.overviewGroup.insert_child_at_index(tint, 0);
+    return tint;
+}
+
+function positionBadge(badge, preview, title) {
+    const source = preview.window_container;
+    const close = preview._closeButton;
+    const left = preview._closeButtonSide === St.Side.LEFT;
+    const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+    badge.add_constraint(new Clutter.BindConstraint({
+        source, coordinate: Clutter.BindCoordinate.POSITION,
+    }));
+    badge.add_constraint(new Clutter.AlignConstraint({
+        source, align_axis: Clutter.AlignAxis.X_AXIS, factor: left ? 0 : 1,
+    }));
+    badge.add_constraint(new Clutter.AlignConstraint({
+        source, align_axis: Clutter.AlignAxis.Y_AXIS, factor: 0,
+        pivot_point: new Graphene.Point({x: -1, y: 0.5}),
+    }));
+
+    // Follow the close button's motion as Shell enlarges a hovered preview.
+    const move = () => {
+        const gap = close.get_preferred_width(-1)[1] / 2 + 7 * scale;
+        badge.translation_x = close.translation_x + (left ? gap : -gap);
+        badge.translation_y = close.translation_y;
+    };
+    close.connectObject('notify::translation-x', move, 'notify::translation-y', move, badge);
+    move();
+    const fit = () => {
+        const room = Math.floor(source.width / scale) - 114;
+        title.visible = room >= 50;
+        if (title.visible)
+            title.style = `max-width: ${Math.min(room, 180)}px;`;
+    };
+    source.connectObject('notify::allocation', fit, badge);
+    fit();
+}
+
+export async function loadContexts() {
+    const report = message => Main.notifyError('Daycat window state', message);
+    const store = new ContextStore(report);
+    try {
+        return {store, snapshot: await store.startup()};
+    } catch {
+        report('Could not read the session folder. Saved files were left untouched.');
+        return {store: null};
+    }
+}
+
+export class WindowContexts {
+    constructor(agenda, paused, dir, store, ruler) {
+        // Give context-only signal connections their own lifetime. Turning
+        // contexts off must leave the panel button and its calendar intact.
+        const owner = this._owner = new Clutter.Actor();
+        this._agenda = agenda;
+        this._ruler = ruler;
+        this._store = store;
+        this._deferred = paused?.deferred ?? [];
+        this._selection = new ContextSelection();
+        this._selection.manual = paused?.manual ?? null;
+        this._switcher = new WindowSwitcher(new WindowLayouts(dir), (window, tags) => {
+            if (!this._marks.bind(window, tags))
+                return false;
+            // A preview can already exist when the application finishes mapping.
+            for (const [preview, badge] of this._badges) {
+                if (preview.metaWindow === window)
+                    badge._daycatRefresh();
+            }
+            this._picker?.update();
+            return true;
+        }, (error, restore) => this._report(error, restore), () => this._save());
+        this._marks = new WindowMarks(owner, this._switcher);
+        this._badges = new Map();
+        this._tints = [];
+        this._containers = new WeakSet();
+        if (paused)
+            this._switcher.resume(paused.windows, global.get_window_actors().map(actor => actor.meta_window));
+        if (paused?.inherited)
+            this._save();
+        this._stopWatching = watchSessionEnd(ending => {
+            this._selection.ending = ending;
+            this._applyContext();
+            if (ending) {
+                // Commit the intact layout once. Titles, tabs and tile groups
+                // can disappear while GNOME tears down the desktop.
+                this._store?.schedule(() => this.snapshot());
+                this._store?.flush();
+            }
+        });
+        Main.layoutManager.connectObject('startup-complete', () => this._switcher.backendReady(), owner);
+        Main.extensionManager.connectObject('extension-state-changed', (_manager, extension) => {
+            if (extension.uuid === WINDOWKEEP)
+                this._switcher.backendReady();
+        }, owner);
+        const sync = () => this._sync();
+        Main.overview.connectObject('showing', sync, 'shown', sync, owner);
+        global.workspace_manager.connectObject('active-workspace-changed', sync, owner);
+        Main.layoutManager.connectObject('monitors-changed', () => {
+            this._clearTints();
+            this._sync();
+        }, owner);
+        Main.uiGroup.connectObject('destroy', () => this._clear(), owner);
+        discoverWindowKeep(Main.extensionManager, () => !!this._owner).catch(error =>
+            console.error('Daycat could not load WindowKeep', error));
+    }
+
+    snapshot() {
+        return {manual: this._selection.manual, windows: this._switcher.snapshot(), deferred: this._deferred};
+    }
+
+    _save() {
+        if (!this._selection.ending)
+            this._store?.schedule(() => this.snapshot());
+    }
+
+    _report(error, restore) {
+        if (!restore) {
+            Main.notifyError('Daycat window switching', error.message);
+            return;
+        }
+        this._restoreNotice?.destroy();
+        this._restoreNotice = showRestoreNotice(this._selection.current, restore);
+        this._restoreNotice.connect('destroy', () => this._restoreNotice = null);
+    }
+
+    async _recover(name) {
+        const saved = await this._store.previous(name);
+        if (!this._owner || this._selection.ending)
+            return;
+        if (!saved)
+            throw new Error('No readable checkpoint. The original files were kept.');
+        if (this._switcher.empty && !this._selection.manual)
+            this._selection.manual = saved.manual;
+        const count = this._switcher.recover(saved.windows, this._selection.target);
+        this._applyContext();
+        const skipped = saved.deferred.length ? ' Unsupported records remain in the original session.' : '';
+        Main.notify('Daycat window recovery',
+            `Added ${count} windows. Inactive contexts reopen when selected.${skipped}`);
+    }
+
+    destroy() {
+        this._restoreNotice?.destroy();
+        this._stopWatching();
+        this._store?.flush();
+        this._owner.destroy();
+        this._owner = null;
+        this._clear();
+        this._switcher.destroy();
+    }
+
+    update(events, minute) {
+        this._minute = minute;
+        // Loading the calendar after a reload is not a gap between events.
+        if (!events && !this._selection.manual)
+            return;
+        this._selection.update(events ?? [], minute);
+        this._applyContext();
+    }
+
+    get pinned() {
+        return !!this._selection.manual?.key;
+    }
+
+    get resumeLabel() {
+        return withWindowCounts(this._selection.resumeLabel, this._switcher.preview(this._selection.calendar));
+    }
+
+    intervalLabel(bar, clickable) {
+        // The ruler clips bars at its edges. Show the original calendar times.
+        const event = this._agenda.events.find(item => item.id === bar.id) ?? bar;
+        const label = this._selection.intervalLabel(bar.context, event);
+        if (!clickable)
+            return label;
+        const pin = this._selection.pinFor(bar.context);
+        const target = pin ?? this._selection.calendar;
+        return withWindowCounts(label, this._switcher.preview(target), pin ? null : target?.label);
+    }
+
+    choose(tag) {
+        if (this._selection.ending)
+            return;
+        this._selection.choose(tag);
+        this._save();
+        this._applyContext();
+    }
+
+    _applyContext() {
+        if (this.pinned && this._selection.alignPin(this._ruler.todayIntervals, this._minute))
+            this._save();
+        this._switcher.switchTo(this._selection.target, this._selection.ending);
+        this._ruler.setPin(this.pinned ? this._selection.current : null);
+        this._picker?.update();
+        const context = this._selection.current;
+        if (context?.key !== this._context?.key)
+            this._restoreNotice?.destroy();
+        const gradient = context && tagGradient(context.key, this._agenda.palette);
+        if (context?.label === this._context?.label && this._gradient === gradient &&
+            this._palette === this._agenda.palette)
+            return;
+        this._context = context;
+        this._gradient = gradient;
+        this._palette = this._agenda.palette;
+        this._clear();
+        this._sync();
+    }
+
+    _clearTints() {
+        for (const tint of this._tints)
+            tint.destroy();
+        this._tints = [];
+    }
+
+    _clear() {
+        this._clearTints();
+        for (const badge of this._badges.values())
+            badge.destroy();
+    }
+
+    _sync() {
+        if (!Main.overview.visible)
+            return;
+
+        this._picker ??= new ContextPicker(this._owner, this._selection, this._marks, this._agenda,
+            tag => this.choose(tag), this._store, name => this._recover(name));
+
+        if (this._context && !this._tints.length)
+            this._tints = Main.layoutManager.monitors.map(monitor => overviewTint(monitor, this._gradient));
+
+        // Shell creates a separate preview for each workspace a window is on.
+        // Watch only the window containers, leaving Shell's gestures intact.
+        const display = Main.overview._overview.controls._workspacesDisplay;
+        for (const view of display?._workspacesViews ?? []) {
+            const container = view.getActiveWorkspace()?._container;
+            if (!container)
+                continue;
+            if (!this._containers.has(container)) {
+                this._containers.add(container);
+                container.connectObject('child-added', (_actor, child) => this._attach(child),
+                    this._owner);
+            }
+            for (const preview of container)
+                this._attach(preview);
+        }
+    }
+
+    _attach(preview) {
+        if (!(preview instanceof WindowPreview) || this._badges.has(preview))
+            return;
+        const current = this._context;
+        const window = preview.metaWindow;
+        const badge = new St.BoxLayout({style_class: 'daycat-context'});
+        const main = new St.Button({can_focus: true, toggle_mode: true, visible: !!current,
+            style_class: 'daycat-context-toggle'});
+        const content = new St.BoxLayout({style_class: 'daycat-context-content'});
+        const icon = new St.Icon({y_align: CENTER});
+        const title = new St.Label({y_align: CENTER, text: 'Contexts'});
+        content.add_child(icon);
+        main.set_child(content);
+        badge.add_child(main);
+        const options = new St.BoxLayout({style_class: 'daycat-context-content'});
+        // Keep the emoji visible when the title changes or the preview is narrow.
+        const labelBox = current ? content : options;
+        labelBox.add_child(new St.Label({y_align: CENTER, text: '🐈',
+            style_class: 'daycat-context-emoji'}));
+        labelBox.add_child(title);
+        options.add_child(new St.Icon({icon_name: 'pan-down-symbolic', y_align: CENTER}));
+        const more = new St.Button({can_focus: true, child: options,
+            style_class: 'daycat-context-more', accessible_name: 'Daycat, window contexts'});
+        badge.add_child(more);
+        positionBadge(badge, preview, title);
+
+        let menu;
+        const visibility = () => {
+            if (!preview.label_actor)
+                return;
+            badge.visible = preview.overlayEnabled && !preview.inDrag &&
+                (main.checked || preview.label_actor.visible || main.hover || more.hover ||
+                main.has_key_focus() || more.has_key_focus() || !!menu?.isOpen);
+        };
+        const refresh = () => {
+            if (current) {
+                main.checked = this._marks.has(window, current.key);
+                const action = main.checked ? `Remove from ${current.label}` : `Add to ${current.label}`;
+                main.accessible_name = `Daycat, ${action}`;
+                title.text = current.label;
+                icon.icon_name = main.checked ? 'object-select-symbolic' : 'list-add-symbolic';
+                badge.style = main.checked ? `border-color: ${color(current.key, this._palette)};` : null;
+            }
+            visibility();
+        };
+        main.connect('clicked', () => {
+            this._marks.toggle(window, current);
+            refresh();
+        });
+        more.connect('clicked', () => {
+            menu ??= contextMenu(more, window, current, this._marks, this._agenda, refresh);
+            menu.toggle();
+        });
+        badge.connect('destroy', () => {
+            menu?.destroy();
+            this._badges.delete(preview);
+        });
+        preview.connectObject('notify::overlay-enabled', refresh,
+            'drag-begin', visibility, 'drag-end', refresh, badge);
+        preview.label_actor.connectObject('notify::visible', visibility, badge);
+        main.connect('notify::hover', visibility);
+        more.connect('notify::hover', visibility);
+        badge._daycatRefresh = refresh;
+        this._badges.set(preview, badge);
+        preview.add_child(badge);
+        refresh();
+    }
+}

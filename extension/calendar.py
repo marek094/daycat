@@ -12,7 +12,7 @@ import gi
 gi.require_version('ECal', '2.0')
 gi.require_version('EDataServer', '1.2')
 gi.require_version('ICalGLib', '3.0')
-from gi.repository import ECal, EDataServer as EDS, GLib, ICalGLib as ICal
+from gi.repository import ECal, EDataServer as EDS, GLib, GObject, ICalGLib as ICal
 from pomodoro import Pomodoro
 
 CALENDAR = EDS.SOURCE_EXTENSION_CALENDAR
@@ -35,6 +35,12 @@ def standalone(component):
             not any(component.get_first_property(kind) for kind in (
                 KIND.RRULE_PROPERTY, KIND.RDATE_PROPERTY, KIND.RECURRENCEID_PROPERTY,
                 KIND.ATTENDEE_PROPERTY, KIND.ORGANIZER_PROPERTY)))
+
+
+def cancelled(component):
+    # Older libical returns an invalid enum when STATUS is absent.
+    status = component.get_first_property(KIND.STATUS_PROPERTY)
+    return status is not None and status.get_status() == ICal.PropertyStatus.CANCELLED
 
 
 def category(component):
@@ -69,6 +75,7 @@ class Calendar:
         self.registry = EDS.SourceRegistry.new_sync(None)
         self.notify = notify
         self.day = None
+        self.target = None
         self.clients = {}
         self.views = []
         self.pending = 0
@@ -108,8 +115,6 @@ class Calendar:
         self.finish = self.begin + timedelta(days=1)
         self.zone = ICal.Timezone.get_builtin_timezone(GLib.TimeZone.new_local().get_identifier()) or UTC
         self.unavailable = False
-        self.target = None
-        default = self.registry.ref_default_calendar()
         old_clients, self.clients = self.clients, {}
         start, end = (t.astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
                       for t in (self.begin, self.finish))
@@ -120,12 +125,16 @@ class Calendar:
                 continue
             uid = source.get_uid()
             try:
-                client = old_clients.get(uid) or ECal.Client.connect_sync(
-                    source, ECal.ClientSourceType.EVENTS, 1, None)
+                client = old_clients.get(uid)
+                if not client:
+                    # ECal's unsigned -1 skips the per-source network wait.
+                    # Read the local data now and follow updates as EDS syncs.
+                    client = ECal.Client.connect_sync(
+                        source, ECal.ClientSourceType.EVENTS, GLib.MAXUINT32, None)
+                    GObject.Object.connect(client, 'notify::online', self.changed)
+                    GObject.Object.connect(client, 'notify::readonly', self.changed)
                 client.set_default_timezone(self.zone)
                 self.clients[uid] = client
-                if default and uid == default.get_uid() and not client.is_readonly():
-                    self.target = uid
                 _, view = client.get_view_sync(query, None)
                 # The initial snapshot below already includes recurring instances.
                 view.set_flags(ECal.ClientViewFlags(0))
@@ -140,14 +149,44 @@ class Calendar:
         instant = value.as_timet_with_zone(value.get_timezone() or self.zone)
         return int((datetime.fromtimestamp(instant) - self.begin).total_seconds() // 60)
 
+    def contexts(self, today):
+        # A separate, read-only range query leaves the live agenda view alone.
+        if not self.day:
+            return dict(contexts=[], partial=True)
+        first = datetime.combine(today - timedelta(days=29), time.min)
+        until = datetime.combine(today + timedelta(days=1), time.min)
+        begin, finish = int(first.timestamp()), int(until.timestamp())
+        latest = {}
+        failed = self.unavailable
+
+        def instance(component, start, end, *_):
+            if cancelled(component):
+                return True
+            when = start.as_timet_with_zone(start.get_timezone() or self.zone)
+            if when >= finish or end.as_timet_with_zone(end.get_timezone() or self.zone) <= begin:
+                return True
+            name = category(component)
+            # Use the same title parser as the ruler. Skip ordinary titles.
+            text = component.get_summary() or ''
+            if name or ':' in text:
+                candidate = ('category', name) if name else ('text', text)
+                latest[candidate] = max(when, latest.get(candidate, when))
+            return True
+
+        for client in self.clients.values():
+            try:
+                client.generate_instances_sync(begin, finish, None, instance, None)
+            except GLib.Error:
+                failed = True
+        ordered = sorted(latest, key=latest.get, reverse=True)
+        return dict(contexts=[{key: value} for key, value in ordered], partial=failed)
+
     def snapshot(self):
         events = []
         failed = self.unavailable
         for source, client in self.clients.items():
             def instance(component, start, end, *_):
-                # Older libical returns an invalid enum when STATUS is absent.
-                status = component.get_first_property(KIND.STATUS_PROPERTY)
-                if start.is_date() or (status and status.get_status() == ICal.PropertyStatus.CANCELLED):
+                if start.is_date() or cancelled(component):
                     return True
                 a, b = self.minutes(start), self.minutes(end)
                 if a >= 1440 or b <= 0:
@@ -169,8 +208,11 @@ class Calendar:
             except GLib.Error:
                 failed = True
         events.sort(key=lambda e: (e['start'], e['end']))
-        target = self.clients.get(self.target)
-        name = target.get_source().get_display_name() if target else None
+        # A remote calendar can become writable after the first snapshot.
+        default = self.registry.ref_default_calendar()
+        target = self.clients.get(default.get_uid()) if default else None
+        self.target = default.get_uid() if target and not target.is_readonly() else None
+        name = default.get_display_name() if self.target else None
         return dict(day=str(self.day), events=events, target=self.target, name=name, partial=failed)
 
     def change(self, request):
@@ -240,7 +282,9 @@ def main():
             request = json.loads(line)
             reply = {'request': request['request']}
             try:
-                if request['op'] == 'watch':
+                if request['op'] == 'contexts':
+                    reply.update(calendar.contexts(date.fromisoformat(request['day'])))
+                elif request['op'] == 'watch':
                     day = date.fromisoformat(request['day'])
                     reply['pomodoros'] = pomodoro.watch(day)
                     calendar.watch(day)
@@ -250,7 +294,7 @@ def main():
                 reply['error'] = str(exc)
             except (GLib.Error, KeyError):
                 reply['error'] = 'Calendar could not save the change.'
-            if calendar.day:
+            if calendar.day and request['op'] != 'contexts':
                 reply.update(calendar.snapshot())
             send(reply)
         return GLib.SOURCE_CONTINUE

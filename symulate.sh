@@ -4,9 +4,10 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 dash=dash-to-panel@jderose9.github.com
-if (( $# )); then
-    echo 'Usage: ./symulate.sh'
+if (( $# )) && [[ $# != 1 || $1 != --windowkeep ]]; then
+    echo 'Usage: ./symulate.sh [--windowkeep]'
     echo 'Preview Daycat in a private GNOME window. Save changes to reload.'
+    echo '  --windowkeep  Include WindowKeep and a test app on GNOME 50.'
     [[ $1 == --help || $1 == -h ]] && exit 0
     exit 2
 fi
@@ -17,6 +18,20 @@ display=${WAYLAND_DISPLAY:?Run this from a Wayland desktop}
 dash_dir="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$dash"
 [[ -d $dash_dir ]] || dash_dir="/usr/share/gnome-shell/extensions/$dash"
 [[ -d $dash_dir ]] || { echo 'Dash to Panel is required for the preview.' >&2; exit 1; }
+
+if [[ ${1:-} == --windowkeep ]]; then
+    [[ $(gnome-shell --version) == *' 50.'* ]] || { echo 'WindowKeep requires GNOME Shell 50.' >&2; exit 1; }
+    if [[ ! -f external/windowkeep/Makefile ]]; then
+        echo 'Run git submodule update --init external/windowkeep first.' >&2
+        exit 1
+    fi
+    if ! command -v node >/dev/null; then
+        echo 'WindowKeep needs Node.js for its build checks. On Ubuntu run sudo apt install nodejs.' >&2
+        exit 1
+    fi
+    make --silent -C external/windowkeep pack
+    echo 'In the preview, open WindowKeep Test from the panel and save a layout with WindowKeep.'
+fi
 
 # Prefer the system helper. On Ubuntu extract only the devkit into build/.
 kit=/usr/libexec/mutter-devkit
@@ -55,4 +70,4 @@ env -i HOME="$profile" USER="$(id -un)" PATH=/usr/bin:/bin LANG="${LANG:-C.UTF-8
     XDG_RUNTIME_DIR="$profile" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME \
     WAYLAND_DISPLAY="$display" PIPEWIRE_RUNTIME_DIR="${PIPEWIRE_RUNTIME_DIR:-$XDG_RUNTIME_DIR}" \
     GSETTINGS_BACKEND=keyfile GIO_USE_VFS=local \
-    dbus-run-session -- python3 -u scripts/preview.py "$dash_dir" "$kit" 2>build/preview.log
+    dbus-run-session -- python3 -u scripts/preview.py "$dash_dir" "$kit" "$@" 2>build/preview.log

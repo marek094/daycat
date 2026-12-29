@@ -27,6 +27,23 @@ export function overlaps(event, start) {
     return event.start < start + STEP && event.end > start;
 }
 
+// Hit the actual painted lane, including on mirrored or scaled panels. Give
+// thin bars a little vertical tolerance, never extending into the next time.
+export function intervalAt(bars, x, y, unit) {
+    let hit = null;
+    let best = 2 * unit;
+    for (const bar of bars) {
+        if (x < bar.x || x >= bar.x + bar.width)
+            continue;
+        const distance = Math.max(bar.y - y, y - (bar.y + bar.height));
+        if (distance <= best) {
+            hit = bar;
+            best = distance;
+        }
+    }
+    return hit;
+}
+
 export class TimeRange {
     constructor(first, until) {
         // Settings can be changed independently outside the preferences window.

@@ -7,10 +7,13 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 import {Agenda} from './agenda.js';
-import {PALETTES} from './colors.js';
+import {createPalettes} from './colors.js';
+import {ContextClick} from './contexts.js';
 import {PanelFit} from './fit.js';
 import {Ruler} from './ruler.js';
 import {TimeRange, dayKey} from './timeline.js';
+
+const {BUTTON_PRESS, BUTTON_RELEASE, TOUCH_BEGIN, TOUCH_UPDATE, TOUCH_END, TOUCH_CANCEL} = Clutter.EventType;
 
 export default class Daycat extends Extension {
     enable() {
@@ -18,25 +21,59 @@ export default class Daycat extends Extension {
         this._button.add_style_class_name('daycat-button');
         // A live upgrade can still have the previous version's metadata.
         const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
+        const palettes = createPalettes(settings);
         this._ruler = new Ruler(settings);
         this._button.add_child(this._ruler.actor);
-        this._button.connect('motion-event', (_actor, event) => {
-            this._ruler.hover(this._slotAt(event));
+        const {menu} = this._button;
+        const click = new ContextClick(Clutter.Settings.get_default().dnd_drag_threshold);
+        // Shell can deliver a final leave after destroying the ruler.
+        this._button.connectObject('motion-event', (_actor, event) => {
+            const hit = this._hit(event);
+            click.move(hit);
+            this._ruler.hover(hit, this._contexts);
             return Clutter.EVENT_PROPAGATE;
-        });
-        this._button.connect('leave-event', () => {
+        }, 'leave-event', () => {
+            click.cancel();
             this._ruler.hover(null);
             return Clutter.EVENT_PROPAGATE;
+        }, this._ruler.actor);
+
+        // Reserve the press before PanelMenu can open the agenda. Only a
+        // matching release can switch contexts and close marked windows.
+        this._button.connect('captured-event', (_actor, event) => {
+            const type = event.type();
+            if (type === TOUCH_CANCEL) {
+                click.cancel();
+                return Clutter.EVENT_PROPAGATE;
+            }
+            const begin = type === TOUCH_BEGIN || (type === BUTTON_PRESS && event.get_button() === 1);
+            const end = type === TOUCH_END || (type === BUTTON_RELEASE && event.get_button() === 1);
+            if (!begin && !end && type !== TOUCH_UPDATE)
+                return Clutter.EVENT_PROPAGATE;
+            // Keep interval labels available even when clicks always open the agenda.
+            if (!settings.get_boolean('click-contexts'))
+                return Clutter.EVENT_PROPAGATE;
+            const hit = this._hit(event);
+            const sequence = event.get_event_sequence()?.get_slot();
+            if (begin)
+                return click.begin(hit, sequence) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+            if (type === TOUCH_UPDATE) {
+                click.move(hit, sequence);
+                return Clutter.EVENT_PROPAGATE;
+            }
+            if (!click.release(hit, sequence))
+                return Clutter.EVENT_PROPAGATE;
+            this._ruler.hover(null);
+            this._contexts.choose(hit.resume ? null : hit.bar.event.context);
+            return Clutter.EVENT_STOP;
         });
 
-        const {menu} = this._button;
         this._agenda = new Agenda(menu, this.dir, () => this._refresh(), this.uuid);
         // Capture a new quarter before the menu manager handles outside clicks.
         menu.actor.connect('captured-event', (_actor, event) => {
-            if (event.type() === Clutter.EventType.BUTTON_PRESS ||
-                event.type() === Clutter.EventType.TOUCH_BEGIN) {
-                const slot = this._slotAt(event);
-                if (slot !== null && slot !== this._agenda.start) {
+            if (event.type() === BUTTON_PRESS || event.type() === TOUCH_BEGIN) {
+                const slot = this._hit(event)?.slot;
+                if (slot != null && slot !== this._agenda.start) {
                     this._agenda.select(slot, true);
                     return Clutter.EVENT_STOP;
                 }
@@ -50,58 +87,124 @@ export default class Daycat extends Extension {
         const configure = () => {
             this._range = new TimeRange(settings.get_int('start-hour'), settings.get_int('end-hour'));
             this._ruler.hover(null);
-            this._agenda.configure(this._range, PALETTES[settings.get_string('palette')]);
+            this._agenda.configure(this._range, palettes[settings.get_string('palette')]);
             this._tick();
         };
+        const syncContexts = () => {
+            click.cancel();
+            this._syncContexts(settings).catch(error =>
+                console.error('Daycat could not configure window contexts', error));
+        };
         settings.connectObject('changed::start-hour', configure, 'changed::end-hour', configure,
-            'changed::palette', configure, this._button);
+            'changed::palette', configure, 'changed::enable-contexts', syncContexts,
+            'changed::click-contexts', () => click.cancel(), this._button);
         configure();
+        syncContexts();
         // Wait for the panel menu manager to grab the keyboard before focusing.
         menu.connect('open-state-changed', (_menu, open) => {
+            click.cancel();
+            this._ruler.hover(null);
             if (open)
-                this._agenda.open(this._slotAt(Clutter.get_current_event()) ?? this._currentSlot);
+                this._agenda.open(this._hit(Clutter.get_current_event())?.slot ?? this._currentSlot);
             else
                 this._agenda.close();
         });
     }
 
-    _slotAt(event) {
+    _hit(event) {
         if (!event || event.type() === Clutter.EventType.KEY_PRESS)
             return null;
-        const [x, y] = event.get_coords();
+        return this._hitAt(...event.get_coords(), event.get_state());
+    }
+
+    _hitAt(x, y, state) {
         const ruler = this._ruler.actor;
         const [ok, localX, localY] = ruler.transform_stage_point(x, y);
         if (!ok || localY < 0 || localY >= ruler.height || localX < 0 || localX >= ruler.width)
             return null;
         const length = ruler.width - this._fit.theme.scale_factor;
-        return this._range.slotAt(Math.min(localX, length), length);
+        const slot = this._range.slotAt(Math.min(localX, length), length);
+        const launch = this._contexts && !this._button.menu.isOpen &&
+            !(state & Clutter.ModifierType.SHIFT_MASK);
+        const resume = launch && this._contexts.pinned && this._ruler.timeCatAt(localX, localY);
+        return {x, y, slot, resume, bar: launch ? this._ruler.barAt(localX, localY) : null};
     }
 
     _tick() {
         const date = GLib.DateTime.new_now_local();
-        this._currentSlot = this._range.quarter(date.get_hour() * 60 + date.get_minute());
+        const minute = date.get_hour() * 60 + date.get_minute();
+        this._currentSlot = this._range.quarter(minute);
         this._ruler.setTime(this._range.position(date.get_hour(), date.get_minute(), date.get_second()));
         const day = dayKey(date);
         const zone = date.get_timezone().get_identifier();
+        const changed = minute !== this._minute;
+        this._minute = minute;
         if (day !== this._day || zone !== this._zone) {
             this._day = day;
             this._zone = zone;
+            this._today = null;
             this._agenda.newDay(date);
+        } else if (changed) {
+            this._updateContext();
         }
+        // A stationary pointer can outlast the event, or the cat can move
+        // underneath it. Reuse the clock instead of running a hover timer.
+        if (this._button.hover && !this._button.menu.isOpen)
+            this._ruler.hover(this._hitAt(...global.get_pointer()), this._contexts, true);
+    }
+
+    async _syncContexts(settings) {
+        if (!settings.get_boolean('enable-contexts')) {
+            if (this._contexts) {
+                this._pausedContexts = this._contexts.snapshot();
+                this._contexts.destroy();
+                this._contexts = null;
+                this._ruler.setPin(null);
+                this._ruler.hover(null);
+                this._today = null;
+            }
+            return;
+        }
+
+        // The ruler can run independently of overview and WindowKeep APIs.
+        const button = this._button;
+        const {WindowContexts, loadContexts} = await import('./overview.js');
+        const {store, snapshot} = await loadContexts();
+        if (button !== this._button || !settings.get_boolean('enable-contexts') || this._contexts)
+            return;
+        this._contexts = new WindowContexts(this._agenda, this._pausedContexts ?? snapshot, this.dir, store,
+            this._ruler);
+        this._pausedContexts = null;
+        this._updateContext();
+    }
+
+    _updateContext() {
+        if (!this._contexts)
+            return;
+        // Browsing another date or loading an agenda is not a context change.
+        // Keep ticking today's last snapshot while another day is on screen.
+        const {events, day, eventsLoaded} = this._agenda;
+        if (eventsLoaded && day === this._day)
+            this._today = events;
+        this._contexts.update(this._today, this._minute);
     }
 
     _refresh() {
         const {events, start, end, day} = this._agenda;
         const selection = this._button.menu.isOpen ? {start, end} : null;
         this._ruler.update(this._agenda, selection, day === this._day);
+        this._updateContext();
         const remaining = events.filter(event => !event.done).length;
         this._button.accessible_name = `Daycat, ${remaining} remaining on ${day}`;
     }
 
     disable() {
+        this._contexts?.destroy();
+        this._contexts = this._pausedContexts = null;
         this._button.destroy();
         this._agenda.destroy();
         this._button = this._ruler = this._fit = this._clock = this._agenda = null;
+        this._minute = this._today = null;
         this._range = this._day = this._zone = null;
     }
 }

@@ -95,10 +95,10 @@ function palettePicker(settings) {
         const preview = new Gtk.DrawingArea({content_height: 10, content_width: 78,
             halign: Gtk.Align.CENTER});
         preview.set_draw_func((_area, cr, width, height) => {
-            const indices = [0, 7, 1, 3, 2];
-            const pitch = (width + 2) / indices.length;
-            indices.forEach((index, i) =>
-                paintGradient(cr, palette.gradients[index], i * pitch, 0, pitch - 2, height));
+            const samples = palette.gradients.slice(0, 8);
+            const pitch = (width + 2) / samples.length;
+            samples.forEach((gradient, i) =>
+                paintGradient(cr, gradient, i * pitch, 0, pitch - 2, height));
         });
         box.append(preview);
         box.append(new Gtk.Label({label: palette.label}));
@@ -109,7 +109,7 @@ function palettePicker(settings) {
 
 export default class DaycatPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
-        window.set_default_size(520, 568);
+        window.set_default_size(520, 670);
         const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
         const page = new Adw.PreferencesPage({title: 'Ruler'});
         const group = new Adw.PreferencesGroup();
@@ -145,6 +145,22 @@ export default class DaycatPreferences extends ExtensionPreferences {
             timers.add(toggle);
         }
         page.add(timers);
+
+        const overview = new Adw.PreferencesGroup();
+        const contexts = new Adw.SwitchRow({
+            title: 'Window contexts',
+            subtitle: 'Reopen marked windows by calendar tag, including at login. Daycat saves file paths and regular browser tab URLs locally.',
+        });
+        settings.bind('enable-contexts', contexts, 'active', Gio.SettingsBindFlags.DEFAULT);
+        overview.add(contexts);
+        const clicks = new Adw.SwitchRow({
+            title: 'Click intervals to switch contexts',
+            subtitle: 'When off, clicking the ruler always opens the agenda.',
+        });
+        settings.bind('click-contexts', clicks, 'active', Gio.SettingsBindFlags.NO_SENSITIVITY);
+        settings.bind('enable-contexts', clicks, 'sensitive', Gio.SettingsBindFlags.GET);
+        overview.add(clicks);
+        page.add(overview);
         window.add(page);
     }
 }

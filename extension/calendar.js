@@ -1,6 +1,8 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {io, readLine} from './io.js';
+
 // EDS can block on remote providers. Keep its clients and live views in a
 // separate process with a private JSON-lines pipe, never in the compositor.
 export class Calendar {
@@ -43,42 +45,41 @@ export class Calendar {
             this._write();
     }
 
-    _write() {
-        this._output.write_all_async(this._queue[0], GLib.PRIORITY_DEFAULT, null, (stream, result) => {
-            if (stream !== this._output)
-                return;
-            try {
-                stream.write_all_finish(result);
-            } catch (e) {
-                this._failed(e);
-                return;
+    async _write() {
+        const output = this._output;
+        try {
+            while (this._queue.length) {
+                await io(output, 'write_all', [this._queue[0], GLib.PRIORITY_DEFAULT]);
+                if (output !== this._output)
+                    return;
+                this._queue.shift();
             }
-            this._queue.shift();
-            if (this._queue.length)
-                this._write();
-        });
+        } catch (error) {
+            if (output === this._output)
+                this._failed(error);
+        }
     }
 
-    _read() {
-        this._input.read_line_async(GLib.PRIORITY_DEFAULT, null, (stream, result) => {
-            if (stream !== this._input)
-                return;
-            let response;
-            try {
-                const [line] = stream.read_line_finish_utf8(result);
-                if (line === null)
-                    throw new Error('Calendar helper stopped');
-                response = JSON.parse(line);
-            } catch (e) {
-                this._failed(e);
-                return;
-            }
-            this._read();
-            const callback = this._callbacks.get(response.request);
-            this._callbacks.delete(response.request);
-            this._onUpdate(response);
-            callback?.(response);
-        });
+    async _read() {
+        const input = this._input;
+        let response;
+        try {
+            const line = await readLine(input);
+            if (line === null)
+                throw new Error('Calendar helper stopped');
+            response = JSON.parse(line);
+        } catch (error) {
+            if (input === this._input)
+                this._failed(error);
+            return;
+        }
+        if (input !== this._input)
+            return;
+        this._read();
+        const callback = this._callbacks.get(response.request);
+        this._callbacks.delete(response.request);
+        this._onUpdate(response);
+        callback?.(response);
     }
 
     _failed(error) {

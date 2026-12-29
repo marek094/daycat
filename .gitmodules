@@ -1,0 +1,3 @@
+[submodule "external/windowkeep"]
+	path = external/windowkeep
+	url = https://github.com/marek094/windowkeep.git

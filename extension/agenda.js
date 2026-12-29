@@ -13,6 +13,7 @@ import {Calendar} from './calendar.js';
 import {colorEvents, paintInterval} from './colors.js';
 import {MAX_LENGTH, TaskStore} from './tasks.js';
 import {FULL_DAY, STEP, dayKey, overlaps, parseTime, time} from './timeline.js';
+import {column} from './widgets.js';
 
 const {CENTER} = Clutter.ActorAlign;
 
@@ -31,15 +32,6 @@ function action(icon, name, onClick) {
 function enable(button, enabled) {
     button.reactive = button.can_focus = enabled;
     button.opacity = enabled ? 255 : 70;
-}
-
-function column(styleClass) {
-    const box = new St.BoxLayout({style_class: styleClass});
-    if ('orientation' in box)
-        box.orientation = Clutter.Orientation.VERTICAL;
-    else
-        box.vertical = true;
-    return box;
 }
 
 export class Agenda {
@@ -251,6 +243,10 @@ export class Agenda {
             this._updateHeader();
     }
 
+    recentContexts(callback) {
+        this._calendar.send({op: 'contexts', day: dayKey(this._today)}, callback);
+    }
+
     open(start) {
         this.start = start;
         this._anchor();
@@ -271,9 +267,12 @@ export class Agenda {
 
     _showDate(date) {
         const day = dayKey(date);
+        const zone = date.get_timezone().get_identifier();
         this._date = date;
-        if (this.day !== day) {
+        if (this.day !== day || this._zone !== zone) {
             this.day = day;
+            this._zone = zone;
+            this.eventsLoaded = false;
             this.events = [];
             this.pomodoros = [];
             this._target = null;
@@ -294,7 +293,8 @@ export class Agenda {
         if (!data.day && data.error) {
             this._target = null;
             this._name = 'Calendar unavailable';
-            this._updateHeader();
+            this._partial = true;
+            this._render();
             this._notify(data.error);
             return;
         }
@@ -312,6 +312,7 @@ export class Agenda {
         this._partial = data.partial;
         const done = this._store.completed(this.day);
         this.events = colorEvents(data.events, this.palette);
+        this.eventsLoaded = true;
         for (const event of this.events)
             event.done = done.has(event.id);
         this._render();
@@ -508,6 +509,13 @@ export class Agenda {
     }
 
     _render() {
+        this.intervals = this.events;
+        if (!this._partial && this.day === dayKey(this._today)) {
+            if (this.eventsLoaded)
+                this._store.savePreview(this.day, this._zone, this.events, this.palette);
+            else
+                this.intervals = this._store.preview(this.day, this._zone, this.palette);
+        }
         this.tasks = [...this.events, ...this._local].sort((a, b) => a.start - b.start);
         this._updateHeader();
         const focus = global.stage.get_key_focus();
@@ -515,9 +523,11 @@ export class Agenda {
             this._entry.grab_key_focus();
         this._rows.destroy_all_children();
         this._scroll.visible = this.tasks.length > 0;
-        for (const task of this.tasks)
-            this._rows.add_child(this._taskRow(task));
-        this._highlight();
+        if (this._menu.isOpen) {
+            for (const task of this.tasks)
+                this._rows.add_child(this._taskRow(task));
+            this._highlight();
+        }
         this._onChange();
     }
 

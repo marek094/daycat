@@ -4,7 +4,6 @@ BUNDLE := build/$(UUID).shell-extension.zip
 .PHONY: pack test install calendar-deps test-calendar
 
 pack: calendar-deps
-	mkdir -p build
 	glib-compile-schemas --strict --dry-run extension/schemas
 	python3 scripts/pack.py
 
@@ -23,11 +22,16 @@ test: pack
 	glib-compile-schemas --strict --targetdir=build/test/schemas extension/schemas
 	G_DEBUG=fatal-warnings GSETTINGS_BACKEND=memory DAYCAT_DIR=build/test gjs -m tests/tasks.js
 	gjs -m tests/timeline.js
+	gjs -m tests/contexts.js
+	gjs -m tests/contextState.js
+	gjs -m tests/switcher.js
+	gjs -m tests/windowState.js
+	gjs -m tests/windowGeometry.js
+	PYTHONPATH=extension /usr/bin/python3 -B tests/browser_tabs.py
+	PYTHONPATH=extension /usr/bin/python3 -B tests/brave_prompts.py
 	PYTHONPATH=extension /usr/bin/python3 -B tests/focus.py
 	python3 tests/layout.py
-	unzip -tq $(BUNDLE)
-	unzip -p $(BUNDLE) prefs.js | grep -Fq "app/$$(unzip -p $(BUNDLE) revision)/prefs.js"
-	unzip -p $(BUNDLE) 'app/*/prefs.js' | cmp - extension/prefs.js
+	python3 tests/bundle.py $(BUNDLE)
 
 install: test
 	gnome-extensions install $(BUNDLE)

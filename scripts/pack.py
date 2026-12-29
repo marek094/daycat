@@ -14,8 +14,10 @@ revision = digest.hexdigest()[:16]
 
 bundle = root / 'build/daycat@local.shell-extension.zip'
 with ZipFile(bundle, 'w', compression=ZIP_DEFLATED) as archive:
-    for name in ['metadata.json', 'stylesheet.css', 'calendar.py', 'pomodoro.py']:
+    for name in ['metadata.json', 'stylesheet.css']:
         archive.write(src / name, name)
+    for helper in sorted(src.rglob('*.py')):
+        archive.write(helper, helper.relative_to(src))
     for typelib in (root / 'build/typelibs').glob('*.typelib'):
         archive.write(typelib, f'typelibs/{typelib.name}')
     for schema in (src / 'schemas').glob('*.gschema.xml'):
