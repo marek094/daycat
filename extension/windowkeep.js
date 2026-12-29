@@ -1,6 +1,8 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {contextLabel} from './contexts.js';
+
 export const WINDOWKEEP = 'windowkeep@rithakith.github.io';
 
 // Mutter can emit notify::mapped halfway through showing a window. Moving it
@@ -40,7 +42,7 @@ export function windowKeepAvailable(extension) {
 // WindowKeep's D-Bus Save always takes the entire desktop. Use the enabled
 // extension's own capture module so its session token and live bindings match.
 export async function saveMarkedWindows(extension, marks, tag, cancellable) {
-    const selected = marks.members(tag?.key);
+    const selected = marks.members(tag);
     if (!tag || !selected.size)
         throw new Error('Mark a window for this context first.');
     if (!windowKeepAvailable(extension))
@@ -50,10 +52,10 @@ export async function saveMarkedWindows(extension, marks, tag, cancellable) {
     const store = app._store;
     const ids = new Set([...selected].map(window => window.get_stable_sequence()));
     const {capture} = await import(extension.dir.get_child('capture.js').get_uri());
-    const draft = await capture(tag.label, selected, cancellable);
+    const draft = await capture(contextLabel(tag), selected, cancellable);
 
     // Fail closed on an API change, a disappearing window or a changed mark.
-    const current = marks.members(tag.key);
+    const current = marks.members(tag);
     if (cancellable.is_cancelled() || app._store !== store || store.cancellable.is_cancelled())
         throw new Error('WindowKeep save cancelled.');
     if (current.size !== selected.size || [...current].some(window => !selected.has(window)) ||

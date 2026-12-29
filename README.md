@@ -4,14 +4,24 @@ A daily timeline for the GNOME Shell top bar.
 
 ![Daycat’s timeline in the GNOME top panel](docs/preview.png)
 
+## Usage levels
+
+**Shift-click** the ruler and open **⚙ Daycat preferences → Usage level**. Each level includes the previous one.
+
+| Level | What you can do |
+| --- | --- |
+| **0 · Indicator only** | See your day, open the agenda and track focus sessions. Window contexts are paused. |
+| **1 · Window contexts** | Group windows by [calendar tag](#window-contexts-guide). Follow your calendar or switch with **Super → 🐈**. Ruler clicks still open the agenda. |
+| **2 · Indicator controls** (default) | Click a tagged interval to pin its context. Click [either cat](#reading-the-cats) to resume the calendar. |
+| **3 · Multiple contexts** | Follow overlapping events, check [several contexts](#multiple-contexts) in the overview or **Ctrl-click** intervals to add kitties. |
+
 ## Features
 
-- The orange cat tracks the time (default 07:00–22:00). A [ghost cat](#reading-the-cats) marks a pinned context.
+- The orange cat tracks the time (default 07:00–22:00).
 - Click a time to schedule in 15-minute steps or type exact times (`09:07` or `0907`).
 - Place five-minute ticks at the top or bottom under **⚙ → Tick position**.
 - GNOME Calendar events sync live and stack when they overlap. A same-day restart shows the last ruler while Calendar loads.
 - Match colors by calendar category or title prefix (`Sport: Tennis`, `Sport: Run`).
-- Group windows by [calendar tag](#window-contexts-guide). Switch from the ruler or press **Super** and use **🐈** beside Search.
 - With WindowKeep, preview how many windows would close or reopen. Restore [supported apps](#supported-apps-for-context-saving) at login or when an event starts.
 - Choose Neon, Pastel, Monochrome or Adwaita under **⚙ → Interval colors**.
 - Check off events without changing your calendar.
@@ -125,8 +135,7 @@ A context groups windows by calendar tag. `Research: Read paper` today and `Rese
 
 ### Turn contexts on
 
-1. **Shift-click** the ruler and open **⚙ Daycat preferences**. **Window contexts** and **Click intervals to switch contexts** are on by default.
-2. To close and reopen windows automatically, enable **WindowKeep** in GNOME Extensions on **GNOME 50 Wayland**. On GNOME 50.1, choose fixed workspaces in **Settings → Multitasking**. You can still mark windows and pick contexts without WindowKeep.
+Choose [Level 1 or higher](#usage-levels) to mark windows and pick contexts. For automatic closing and reopening, enable **WindowKeep** in GNOME Extensions on **GNOME 50 Wayland**. On GNOME 50.1, choose fixed workspaces in **Settings → Multitasking**.
 
 <details>
 <summary>Install WindowKeep from the Daycat checkout</summary>
@@ -157,6 +166,8 @@ If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out 
 
 ### Reading the cats
 
+The ruler controls below are available at **Levels 2 and 3**. At Level 1, use **Super → 🐈** to switch.
+
 **The orange cat shows the time.** Here, **Follow calendar** has selected Teaching. Outside your displayed hours, the cat rests at the nearest end of the ruler.
 
 ![The orange cat tracks the current time on the active Teaching interval](docs/contexts/active.png)
@@ -175,7 +186,7 @@ If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out 
 
 When you pin a tag from **Super → 🐈**, the ghost appears on the nearest matching interval visible today. If there’s no match, only the faded orange cat appears. You can still click it to resume the calendar.
 
-**Shift-click** opens the agenda. Drag off a cat or interval before releasing to cancel a switch. Turn off **Click intervals to switch contexts** to keep ruler clicks for the agenda and use the overview to switch.
+**Shift-click** opens the agenda. Drag off a cat or interval before releasing to cancel a switch.
 
 ### How contexts work
 
@@ -187,16 +198,30 @@ Daycat remembers your choice across restarts and logins. Press **Super → 🐈*
 | **A pinned tag** | Daycat switches immediately, stays on that tag after the event ends and reopens its windows at login. |
 | **No context** | Daycat closes marked windows it can relaunch and keeps them closed at login. Unmarked windows stay open. Calendar events won’t trigger a switch. |
 
-When tagged events overlap, **Follow calendar** picks the one that started most recently. For equal starts, the shorter event wins. When it ends, Daycat returns to the earlier event if it’s still running.
+At **Levels 1 and 2**, **Follow calendar** picks the tagged event that started most recently. For equal starts, the shorter event wins. When it ends, Daycat returns to the earlier event if it’s still running.
 
-Turn off **⚙ → Window contexts** to pause switching and hide the controls. Your saved marks stay on disk.
+Choose **Level 0** to pause switching and hide the controls. Daycat leaves windows open and keeps your saved marks.
+
+### Multiple contexts
+
+At **Level 3**, the yellow cat follows **all** overlapping tagged events. You can also give one event several tags, as in `HomInd+DaycatDev: Review`. Leave its calendar category blank.
+
+Press **Super → 🐈** to see all active tags. Check a tag to add it. Unchecking a scheduled tag switches to a manual selection of the remaining tags. Unchecking the last tag selects **No context**.
+
+![The overview menu following DaycatDev and HomInd together](docs/contexts/multiple.png)
+
+**Ctrl-click** an interval to add a small kitty. Here, Writing and Planning stay open while the yellow cat follows the calendar. Click a kitty to remove that pin, or click the yellow cat to clear all pins. A regular interval click selects that event alone. A single manual context gets a full-size ghost and the yellow cat fades.
+
+![Two small kitties on Writing and Planning while the yellow cat follows the current events](docs/contexts/kitties.png)
+
+Windows stay open if any active tag matches. The quick-add button beside **×** uses the most recently added tag, or the latest starting event when following the calendar without pins.
 
 ### Saving and restoring windows
 
-- Closing a window yourself removes its mark for the active context. Other marks survive. Switching contexts, logging out and rebooting preserve marks.
+- Closing a window yourself removes its marks for all active contexts. Other marks survive. Switching contexts, logging out and rebooting preserve marks.
 - For a split view, tile two windows with **Super+←** and **Super+→**, adjust the divider and mark both. Daycat restores the workspace, position, size and split where possible. Ubuntu Tiling Assistant can reconnect compatible marked tiles on the same monitor and workspace.
 - If a restore is incomplete, expand the notification to retry missing windows. **Report issue…** opens a GitHub draft with the affected app names for you to review.
-- Daycat saves automatically. **Save marked windows** creates a separate WindowKeep layout for the current context. Use **Super → 🐈 → Recover earlier session** for older [local snapshots](docs/window-state.md), which can contain file paths and browser URLs.
+- Daycat saves automatically. **Save marked windows** creates a separate WindowKeep layout for the active contexts. Use **Super → 🐈 → Recover earlier session** for older [local snapshots](docs/window-state.md), which can contain file paths and browser URLs.
 
 ### Help Daycat restore more apps
 

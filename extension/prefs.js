@@ -7,6 +7,7 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 
 import {PALETTES, paintGradient} from './colors.js';
 import {TimeRange, time} from './timeline.js';
+import {Level, migrateUsageLevel} from './usage.js';
 
 function hoursRow(settings, window) {
     const row = new Adw.ActionRow({title: 'Visible hours', subtitle: 'Local time'});
@@ -107,11 +108,41 @@ function palettePicker(settings) {
     return picker.group;
 }
 
+function usageLevels(settings) {
+    const group = new Adw.PreferencesGroup({
+        title: 'Usage level',
+        description: 'Levels 1–3 can reopen marked windows with WindowKeep. Daycat saves file paths and browser tab URLs locally.',
+    });
+    const actions = new Gio.SimpleActionGroup();
+    actions.add_action(settings.create_action('usage-level'));
+    group.insert_action_group('daycat', actions);
+    for (const [level, name, subtitle] of [
+        [Level.INDICATOR, 'Indicator only', 'Show the timeline. Click the ruler to open the agenda.'],
+        [Level.CONTEXTS, 'Window contexts', 'Follow the calendar and switch contexts in the Super overview.'],
+        [Level.CONTROLS, 'Indicator controls', 'Click an interval to pin a context or the cat to resume the calendar.'],
+        [Level.MULTIPLE, 'Multiple contexts', 'Use several contexts at once. Ctrl-click intervals to add or remove them.'],
+    ]) {
+        const radio = new Gtk.CheckButton({
+            action_target: new GLib.Variant('i', level),
+            action_name: 'daycat.usage-level',
+            valign: Gtk.Align.CENTER,
+        });
+        const row = new Adw.ActionRow({
+            title: `Level ${level} · ${name}`, subtitle, activatable_widget: radio,
+        });
+        row.add_prefix(radio);
+        group.add(row);
+    }
+    return group;
+}
+
 export default class DaycatPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
-        window.set_default_size(520, 670);
+        window.set_default_size(540, 770);
         const settings = this.getSettings('org.gnome.shell.extensions.daycat.preferences');
+        migrateUsageLevel(settings);
         const page = new Adw.PreferencesPage({title: 'Ruler'});
+        page.add(usageLevels(settings));
         const group = new Adw.PreferencesGroup();
         group.add(hoursRow(settings, window));
         const row = new Adw.ActionRow({
@@ -146,21 +177,6 @@ export default class DaycatPreferences extends ExtensionPreferences {
         }
         page.add(timers);
 
-        const overview = new Adw.PreferencesGroup();
-        const contexts = new Adw.SwitchRow({
-            title: 'Window contexts',
-            subtitle: 'Reopen marked windows by calendar tag, including at login. Daycat saves file paths and regular browser tab URLs locally.',
-        });
-        settings.bind('enable-contexts', contexts, 'active', Gio.SettingsBindFlags.DEFAULT);
-        overview.add(contexts);
-        const clicks = new Adw.SwitchRow({
-            title: 'Click intervals to switch contexts',
-            subtitle: 'When off, clicking the ruler always opens the agenda.',
-        });
-        settings.bind('click-contexts', clicks, 'active', Gio.SettingsBindFlags.NO_SENSITIVITY);
-        settings.bind('enable-contexts', clicks, 'sensitive', Gio.SettingsBindFlags.GET);
-        overview.add(clicks);
-        page.add(overview);
         window.add(page);
     }
 }

@@ -44,6 +44,27 @@ export function intervalAt(bars, x, y, unit) {
     return hit;
 }
 
+// Bars are ordered by midpoint. Average left-to-right and right-to-left
+// packing to separate coincident cats, then keep each center on its bar
+// and the whole glyph inside the panel. All coordinates are in pixels.
+export function ghostPositions(bars, width) {
+    let edge = 0;
+    const positions = bars.map(({left, right, size}) => {
+        const center = Math.max((left + right) / 2, edge);
+        edge = center + size;
+        return center;
+    });
+    edge = width;
+    for (let i = bars.length - 1; i >= 0; i--) {
+        const {left, right, size} = bars[i];
+        const back = Math.min((left + right) / 2, edge);
+        edge = back - size;
+        const center = Math.max(left, Math.min(right, (positions[i] + back) / 2));
+        positions[i] = Math.max(0, Math.min(width - size, center - size / 2));
+    }
+    return positions;
+}
+
 export class TimeRange {
     constructor(first, until) {
         // Settings can be changed independently outside the preferences window.

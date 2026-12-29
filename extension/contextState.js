@@ -1,6 +1,6 @@
 import GLib from 'gi://GLib';
 
-import {NO_CONTEXT} from './contexts.js';
+import {NO_CONTEXT, validTag} from './contexts.js';
 import {validTiling} from './tiling.js';
 import {appVersion, decodeApplication, encodeApplication} from './windowProtocols.js';
 
@@ -13,10 +13,42 @@ function check(ok) {
         throw new Error('Invalid Daycat context state');
 }
 
-function tag(key, label) {
-    check(typeof label === 'string' && label.trim() && label.length <= 4096 &&
-        !label.includes('\0') && key === label.toLowerCase());
+// Keep calendar IDs and titles out of the checkpoint, including on secondary pins.
+function pin({key, label, marker}) {
+    if (typeof marker === 'string' && /^[a-f0-9]{64}$/.test(marker))
+        return {key, label, marker};
     return {key, label};
+}
+
+function manualChoice(value) {
+    if (value === null)
+        return null;
+    if (value.key === '')
+        return NO_CONTEXT;
+    check(validTag(value.key, value.label));
+    const choice = pin(value);
+    if (value.follow === true)
+        choice.follow = true;
+    if (Array.isArray(value.others)) {
+        const seen = new Set([value.key]);
+        for (const other of value.others) {
+            // A damaged optional pin must not invalidate the other pins or window marks.
+            if (!validTag(other?.key, other?.label) || seen.has(other.key))
+                continue;
+            seen.add(other.key);
+            (choice.others ??= []).push(pin(other));
+        }
+    }
+    return choice;
+}
+
+// Keep the v1 primary target for older readers. Gaps and No context have no extra targets.
+function appliedTargets({target, otherTargets}) {
+    check(target === null || typeof target === 'string');
+    if (!target || !Array.isArray(otherTargets))
+        return {target};
+    const others = [...new Set(otherTargets)].filter(key => key !== target && validTag(key, key));
+    return others.length ? {target, otherTargets: others} : {target};
 }
 
 function encodeWindow(record, sequence = null) {
@@ -41,7 +73,8 @@ function decodeWindow(row) {
     const tags = new Map();
     for (const pair of pairs) {
         check(Array.isArray(pair) && pair.length === 2 && !tags.has(pair[0]));
-        const {key, label} = tag(...pair);
+        const [key, label] = pair;
+        check(validTag(key, label));
         tags.set(key, label);
     }
     if (live !== null) {
@@ -69,7 +102,7 @@ export function encodeSession(session, snapshot) {
     for (const record of windows.missing)
         records.push(encodeWindow(record));
     return JSON.stringify({
-        version: FORMAT, session, savedAt: Date.now(), manual, target: windows.target,
+        version: FORMAT, session, savedAt: Date.now(), manual: manualChoice(manual), ...appliedTargets(windows),
         records, deferred,
     });
 }
@@ -78,12 +111,9 @@ export function decodeSession(session, text) {
     const data = JSON.parse(text);
     check(data.version === FORMAT && data.session === session && Array.isArray(data.records) &&
         (data.deferred === undefined || Array.isArray(data.deferred)) &&
-        Number.isSafeInteger(data.savedAt) && data.savedAt > 0 &&
-        (data.target === null || typeof data.target === 'string'));
-    const manual = data.manual === null ? null : data.manual.key === '' ? NO_CONTEXT :
-        tag(data.manual.key, data.manual.label);
-    if (manual?.key && typeof data.manual.marker === 'string' && /^[a-f0-9]{64}$/.test(data.manual.marker))
-        manual.marker = data.manual.marker;
+        Number.isSafeInteger(data.savedAt) && data.savedAt > 0);
+    const manual = manualChoice(data.manual);
+    const targets = appliedTargets(data);
     const live = new Map();
     const missing = [];
     const deferred = [];
@@ -111,5 +141,5 @@ export function decodeSession(session, text) {
                 protectedSource = true;
         }
     }
-    return {manual, savedAt: data.savedAt, windows: {live, missing, target: data.target}, deferred, protectedSource};
+    return {manual, savedAt: data.savedAt, windows: {live, missing, ...targets}, deferred, protectedSource};
 }

@@ -5,12 +5,13 @@ import PangoCairo from 'gi://PangoCairo';
 import St from 'gi://St';
 
 import {paintInterval} from './colors.js';
-import {intervalContext} from './contexts.js';
-import {STEP, digits, intervalAt} from './timeline.js';
+import {contextTags, intervalContext} from './contexts.js';
+import {STEP, digits, ghostPositions, intervalAt} from './timeline.js';
 import {IntervalLabel} from './widgets.js';
 
 const {START: LEFT, CENTER} = Clutter.ActorAlign;
 const HOVER_THICKNESS = 7;
+const KITTY_SCALE = 0.65;
 
 function hitsCat(cat, x, y) {
     const left = cat.x + cat.translation_x;
@@ -87,7 +88,7 @@ export class Ruler {
         settings.connectObject('changed::tick-position', () => {
             this.hover(null);
             this._scale.queue_repaint();
-        }, 'changed::click-contexts', () => this.hover(null), this.actor);
+        }, this.actor);
 
         // Apply the same 40% white as interval hover once, after compositing.
         this._outline = new St.DrawingArea({
@@ -98,15 +99,9 @@ export class Ruler {
         this._outline.scale_x = -1;
         this._outline.connect('repaint', area => paintCatOutline(area, this._cat, HOVER_THICKNESS * this._unit));
         this.actor.add_child(this._outline);
+        this._ghosts = [];
         this._cat = this._addCat();
-        this._ghost = this._addCat();
-        this._ghost.hide();
-        this._ghost.opacity = 232;
-        this._ghost.add_effect(new Clutter.DesaturateEffect({factor: 1}));
-        const frost = new Clutter.BrightnessContrastEffect();
-        frost.set_brightness_full(0.10, 0.29, 0.42);
-        this._ghost.add_effect(frost);
-        this.actor.connect('notify::width', () => this._move());
+        this.actor.connect('notify::width', () => this._layoutCats());
     }
 
     _addCat() {
@@ -117,8 +112,22 @@ export class Ruler {
         cat.set_pivot_point(0.5, 0.5);
         cat.scale_x = -1;
         this.actor.add_child(cat);
-        cat.connect('notify::width', () => this._move());
+        cat.connect('notify::width', () => {
+            this._layoutCats();
+            this._scale.queue_repaint();
+        });
         return cat;
+    }
+
+    _addGhost() {
+        const ghost = this._addCat();
+        ghost.opacity = 232;
+        ghost.add_effect(new Clutter.DesaturateEffect({factor: 1}));
+        const frost = new Clutter.BrightnessContrastEffect();
+        frost.set_brightness_full(0.10, 0.29, 0.42);
+        ghost.add_effect(frost);
+        this.actor.set_child_above_sibling(ghost, this._hoverResume ? this._hoverLine : this._cat);
+        return ghost;
     }
 
     resize(scaleFactor, panelHeight) {
@@ -127,10 +136,11 @@ export class Ruler {
         // Use the allocated panel, not the label's own preferred height.
         // Noto Color Emoji's line box is roughly 1.2 times its font size.
         if (panelHeight > 0) {
-            const size = Math.round(0.82 * panelHeight / scaleFactor);
-            this._cat.style = this._ghost.style = `font-size: ${size}px;`;
+            this._catSize = Math.round(0.82 * panelHeight / scaleFactor);
+            this._cat.style = `font-size: ${this._catSize}px;`;
+            this._sizeGhosts();
         }
-        this._move();
+        this._layoutCats();
         this._scale.queue_repaint();
     }
 
@@ -138,30 +148,25 @@ export class Ruler {
         if (now.hour !== this._now?.hour || now.resting !== this._now?.resting)
             this._scale.queue_repaint();
         this._now = now;
-        this._move();
+        this._moveTimeCat();
     }
 
     _midpoint({start, end}) {
         return ((start + end) / 2 - this._range.start) / this._range.span;
     }
 
-    _move() {
+    _moveTimeCat() {
         if (this._now && this.actor.width > 0) {
             // A manual context stays pinned even without a visible interval.
             const normal = this._now.resting ? 150 : 255;
-            this._cat.opacity = this._pin ? (this._hoverResume ? 255 : 85) : normal;
+            const faded = this._pin && !this._pin.follow;
+            this._cat.opacity = this._hoverResume ? 255 : faded ? 85 : normal;
             const center = this._unit / 2 + this._now.progress * (this.actor.width - this._unit);
             this._cat.translation_x = center - this._cat.width / 2;
             if (this._hoverResume) {
                 const radius = HOVER_THICKNESS * this._unit;
                 this._outline.width = this._cat.width + 2 * radius;
                 this._outline.translation_x = this._cat.translation_x - radius;
-            }
-            if (this._marked) {
-                const progress = this._midpoint(this._marked);
-                const width = this._ghost.width;
-                const x = this._unit / 2 + progress * (this.actor.width - this._unit);
-                this._ghost.translation_x = Math.max(0, Math.min(this.actor.width - width, x - width / 2));
             }
             // Only reposition a nearby hour label when the cat crosses a pixel.
             if (this._pixel !== Math.round(center)) {
@@ -171,7 +176,7 @@ export class Ruler {
         }
     }
 
-    update({day, intervals, pomodoros, range, palette}, selection, today) {
+    update({day, intervals, pomodoros, range, palette}, selection, today, contexts) {
         // Never leave a label from an earlier calendar snapshot on screen.
         if (this._intervals !== intervals)
             this.hover(null);
@@ -180,15 +185,15 @@ export class Ruler {
         this._palette = palette;
         this._lanes = range.lanes(intervals);
         this._bars = [];
-        for (const lane of this._lanes) {
-            for (const event of lane)
-                event.context = intervalContext(day, event);
+        if (contexts) {
+            for (const event of this._lanes.flat())
+                event.context = intervalContext(day, event, contexts.multiple);
         }
         this._pomodoros = pomodoros;
         this._selected = selection;
         this._today = today;
         this._cat.visible = today;
-        this._syncGhost();
+        this._syncGhosts();
         this._scale.queue_repaint();
     }
 
@@ -200,46 +205,78 @@ export class Ruler {
         if (this._pin !== pin) {
             this._pin = pin;
             this.hover(null);
-            this._syncGhost();
+            this._syncGhosts();
             this._scale.queue_repaint();
         }
     }
 
-    _syncGhost() {
-        const marker = this._pin?.marker;
-        this._marked = marker && this.todayIntervals.find(e => e.context?.marker === marker);
-        this._ghost.visible = !!this._marked;
-        this._move();
+    _syncGhosts() {
+        const markers = new Set(contextTags(this._pin).map(pin => pin.marker).filter(Boolean));
+        const events = markers.size ? this.todayIntervals.filter(e => markers.has(e.context?.marker)) : [];
+        events.sort((a, b) => this._midpoint(a) - this._midpoint(b));
+        while (this._ghosts.length > events.length)
+            this._ghosts.pop().actor.destroy();
+        events.forEach((event, i) => {
+            if (!this._ghosts[i])
+                this._ghosts.push({actor: this._addGhost()});
+            this._ghosts[i].event = event;
+        });
+        this._sizeGhosts();
+        this._layoutCats();
     }
 
-    timeCatAt(x, y) {
-        return hitsCat(this._cat, x, y);
+    _sizeGhosts() {
+        if (!this._catSize)
+            return;
+        const small = this._pin?.follow || this._pin?.others;
+        const size = small ? Math.round(this._catSize * KITTY_SCALE) : this._catSize;
+        for (const {actor} of this._ghosts)
+            actor.style = `font-size: ${size}px;`;
     }
 
-    barAt(x, y) {
-        const bar = intervalAt(this._bars, x, y, this._unit);
-        if (bar)
-            return bar;
-        // The ghost itself is a larger return target. Give stacked bars
-        // priority so a second interval underneath it is still reachable.
-        if (hitsCat(this._ghost, x, y))
-            return this._bars.find(item => item.event === this._marked);
-        return null;
+    _layoutCats() {
+        this._moveTimeCat();
+        const {width} = this.actor;
+        if (!this._ghosts.length || width <= 0)
+            return;
+        const pixels = (width - this._unit) / this._range.span;
+        const xAt = minutes => this._unit / 2 + (minutes - this._range.start) * pixels;
+        const bars = this._ghosts.map(({actor, event}) => ({
+            left: xAt(event.start), right: xAt(event.end), size: actor.width,
+        }));
+        ghostPositions(bars, width).forEach((x, i) => this._ghosts[i].actor.translation_x = x);
+    }
+
+    contextHit(x, y, ctrl, {controls, multiple}) {
+        // The ghost extends the hit area, but stacked bars take priority.
+        let bar = intervalAt(this._bars, x, y, this._unit);
+        const ghost = this._ghosts.find(({actor, event}) =>
+            (!bar || bar.event === event) && hitsCat(actor, x, y));
+        if (!bar && ghost)
+            bar = this._bars.find(item => item.event === ghost.event);
+        if (!controls)
+            return {bar}; // Level 1 still shows interval labels.
+        const toggle = multiple && ctrl && bar?.event.context;
+        if (!toggle && this._pin && hitsCat(this._cat, x, y))
+            return {resume: true};
+        const action = multiple && ghost ? 'unpin' : toggle ? 'toggle' : 'pin';
+        return {bar, action};
     }
 
     hover(hit, contexts, refresh = false) {
-        const clickable = hit && this._settings.get_boolean('click-contexts');
-        const resume = !!(clickable && hit.resume);
+        const resume = !!hit?.resume;
         const bar = resume ? null : hit?.bar;
         const marker = bar?.event.context?.marker;
         const slot = marker || resume ? null : hit?.slot;
         const changed = this._hovered !== slot || this._hoverMarker !== marker || this._hoverResume !== resume;
-        if (!changed && !refresh)
+        const action = hit?.action;
+        if (!changed && !refresh && this._hoverAction === action)
             return;
+        this._hoverAction = action;
         if (resume)
             this._tooltip.show(contexts.resumeLabel, this._now.progress);
         else if (marker)
-            this._tooltip.show(contexts.intervalLabel(bar.event, clickable), this._midpoint(bar.event));
+            this._tooltip.show(contexts.intervalLabel(bar.event, action), this._midpoint(bar.event));
         else
             this._tooltip.hide();
         if (!changed)
@@ -248,15 +285,14 @@ export class Ruler {
         if (this._hoverResume !== resume) {
             this._hoverResume = resume;
             this._outline.visible = resume;
-            // The time cat also wins the click when the two cats overlap.
-            if (resume) {
+            // The time cat also wins the click when cats overlap.
+            if (resume)
                 this._cat.add_style_pseudo_class('hover');
-                this.actor.set_child_below_sibling(this._ghost, this._outline);
-            } else {
+            else
                 this._cat.remove_style_pseudo_class('hover');
-                this.actor.set_child_above_sibling(this._ghost, this._cat);
-            }
-            this._move();
+            for (const {actor} of this._ghosts)
+                this.actor.set_child_above_sibling(actor, resume ? this._hoverLine : this._cat);
+            this._moveTimeCat();
         }
 
         if (marker) {
@@ -336,8 +372,8 @@ export class Ruler {
             }
 
             const cats = this._today ? [this._pixel] : [];
-            if (this._marked)
-                cats.push(Math.round(this._ghost.translation_x + this._ghost.width / 2));
+            for (const {actor} of this._ghosts)
+                cats.push(Math.round(actor.translation_x + actor.width / 2));
             cats.sort((a, b) => a - b);
             for (let i = 0; i <= hours.length; i++) {
                 const hour = hours[i];

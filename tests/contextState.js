@@ -83,6 +83,57 @@ check(!raw.includes('Private title'), 'Omit titles');
 const decoded = decodeSession(session, raw);
 check(decoded.manual.marker === manual.marker && !raw.includes('private-uid') && !raw.includes('Secret meeting'),
     'Save the clicked occurrence without its title or calendar ID');
+check(!('otherTargets' in JSON.parse(raw)) && !decoded.manual.others && !('follow' in decoded.manual),
+    'Single pins keep the original version 1 shape');
+const study = intervalContext('2026-12-29', {id: 'study-uid', text: 'Study: Private lesson'});
+const shared = {
+    manual: {...manual, eventId: 'private-uid', others: [{...study, eventId: 'study-uid', text: 'Private lesson'}]},
+    windows: {...snapshot.windows, otherTargets: ['study']},
+};
+const sharedText = encodeSession(session, shared);
+const sharedData = JSON.parse(sharedText);
+check(sharedData.version === 1 && sharedData.target === 'work' && sharedData.manual.key === 'work' &&
+    !sharedText.includes('private-uid') && !sharedText.includes('study-uid') && !sharedText.includes('Private lesson'),
+    'Keep v1 primary fields and strip calendar details from all pins');
+const sharedRead = decodeSession(session, sharedText);
+check(sharedRead.manual.others.length === 1 && sharedRead.manual.others[0].marker === study.marker &&
+    sharedRead.windows.otherTargets.join() === 'study',
+    'Extra pins and applied targets round-trip with separate calendar intervals');
+const combined = {
+    manual: {...manual, others: [{...study, marker: manual.marker}, {key: 'teaching', label: 'Teaching'}]},
+    windows: {...snapshot.windows, otherTargets: ['study', 'teaching']},
+};
+const calendar = decodeSession(session, encodeSession(session, {...combined, manual: null}));
+check(calendar.manual === null && calendar.windows.otherTargets.join() === 'study,teaching',
+    'Reloading a combined calendar event does not pin it');
+const withCalendar = {
+    manual: {...shared.manual, follow: true, others: [{...shared.manual.others[0], follow: true}]},
+    windows: combined.windows,
+};
+const mixedText = encodeSession(session, withCalendar);
+const mixed = decodeSession(session, mixedText);
+check(mixed.manual.follow === true && !('follow' in mixed.manual.others[0]) &&
+    mixed.manual.others.length === 1 && mixed.manual.others[0].key === 'study' &&
+    mixed.windows.otherTargets.join() === 'study,teaching' && !mixedText.includes('private-uid') &&
+    !mixedText.includes('study-uid') && !mixedText.includes('Private lesson'),
+    'Keep calendar following on the selection without pinning the currently scheduled tag');
+for (const follow of [false, 'true', 1]) {
+    const choice = decodeSession(session, encodeSession(session, {...snapshot, manual: {...manual, follow}}));
+    check(!('follow' in choice.manual), 'Only an explicit true enables calendar following alongside pins');
+}
+sharedData.manual.others = [null, manual, {key: 'study', label: 'Wrong'}, NO_CONTEXT,
+    {...study, marker: 'broken'}, study];
+sharedData.otherTargets = ['work', null, '', 'study', 'study', 'Bad', 'a\0b', {}];
+const repaired = decodeSession(session, JSON.stringify(sharedData));
+check(repaired.manual.others.length === 1 && repaired.manual.others[0].key === 'study' &&
+    !repaired.manual.others[0].marker && repaired.windows.otherTargets.join() === 'study' &&
+    repaired.windows.live.get(19).tags.size === 2 && !repaired.deferred.length,
+    'Ignore duplicate and damaged extras without losing window marks');
+for (const target of [null, '']) {
+    const choice = target === null ? null : NO_CONTEXT;
+    const saved = encodeSession(session, {manual: choice, windows: {...combined.windows, target}});
+    check(!('otherTargets' in JSON.parse(saved)), 'Gaps and No context clear previous targets');
+}
 const invalidMarker = JSON.parse(raw);
 invalidMarker.manual.marker = 'invalid';
 check(!decodeSession(session, JSON.stringify(invalidMarker)).manual.marker,
@@ -140,7 +191,7 @@ try {
     const first = store(session);
     check(!await first.startup(), 'First start');
     first.schedule(() => snapshot);
-    first.flush();
+    check(first.flush() && first.flush(), 'A completed save stays durable while paused');
     const file = n => dir.get_child(String(n).padStart(16, '0') + '.json');
     check(permissions(dir) === 0o700 && permissions(file(1)) === 0o600, 'Private folder and checkpoint');
     const next = store(session);
@@ -195,9 +246,11 @@ try {
     file(10).make_directory(null); // Block the next write, even when tests run as root.
     const notices = report.length;
     failing.schedule(() => ({...snapshot, manual: null}));
-    failing.flush();
+    check(!failing.flush() && !failing.flush(), 'Pausing after a failed write needs an in-memory copy');
     check(report.length === notices + 1 && (await store(session).load()).manual.key === 'work',
         'A failed write reports the problem and never deletes the last good copy');
+    failing.schedule(() => fromBackup);
+    check(failing.flush(), 'A later successful save clears the failure');
 
     // Keep an asynchronous write in flight when the loader disables Daycat.
     fresh.schedule(() => snapshot);
@@ -239,6 +292,22 @@ try {
     const follow = await loginAfterExit(null, snapshot.windows);
     check(follow.manual === null && follow.windows.target === null && follow.windows.missing.length,
         'Follow calendar resolves the active event afresh after shutdown');
+    third.schedule(() => combined);
+    third.flush();
+    const reloaded = await store('f00d-1.10').startup();
+    check(reloaded.manual.others[0].marker === manual.marker && reloaded.manual.others[1].key === 'teaching' &&
+        reloaded.windows.target === 'work' && reloaded.windows.otherTargets.join() === 'study,teaching',
+        'Same-login reload keeps pins sharing one calendar marker and the complete applied target');
+    const newLogin = await store('fade-1.11').startup();
+    check(newLogin.manual.key === 'work' && newLogin.manual.others[0].key === 'study' &&
+        newLogin.manual.others[1].key === 'teaching' &&
+        newLogin.windows.target === null && !newLogin.windows.otherTargets && newLogin.windows.missing.length,
+        'A new login keeps combined pins but recalculates all applied targets');
+    const mixedLogin = await loginAfterExit(withCalendar.manual, withCalendar.windows);
+    check(mixedLogin.manual.follow && mixedLogin.manual.others.length === 1 &&
+        mixedLogin.manual.others[0].key === 'study' && mixedLogin.windows.target === null &&
+        !mixedLogin.windows.otherTargets,
+        'Returning after shutdown keeps explicit pins and follows the new calendar');
     const pinned = await loginAfterExit(manual, empty.windows);
     check(pinned.manual.key === 'work' && !pinned.windows.missing.length,
         'Keep a pinned tag even without any recoverable windows');

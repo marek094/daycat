@@ -7,7 +7,7 @@ import {WindowPreview} from 'resource:///org/gnome/shell/ui/windowPreview.js';
 
 import {paintGradient, tagGradient} from './colors.js';
 import {color, contextMenu, ContextPicker} from './contextMenu.js';
-import {ContextSelection, WindowMarks, withWindowCounts} from './contexts.js';
+import {contextLabel, contextTags, ContextSelection, WindowMarks, withWindowCounts} from './contexts.js';
 import {ContextStore} from './contextStore.js';
 import {showRestoreNotice} from './restoreNotice.js';
 import {watchSessionEnd} from './sessionEnd.js';
@@ -81,7 +81,7 @@ export async function loadContexts() {
 }
 
 export class WindowContexts {
-    constructor(agenda, paused, dir, store, ruler) {
+    constructor(agenda, paused, dir, store, ruler, multiple) {
         // Give context-only signal connections their own lifetime. Turning
         // contexts off must leave the panel button and its calendar intact.
         const owner = this._owner = new Clutter.Actor();
@@ -89,8 +89,7 @@ export class WindowContexts {
         this._ruler = ruler;
         this._store = store;
         this._deferred = paused?.deferred ?? [];
-        this._selection = new ContextSelection();
-        this._selection.manual = paused?.manual ?? null;
+        this._selection = new ContextSelection(multiple, paused?.manual);
         this._switcher = new WindowSwitcher(new WindowLayouts(dir), (window, tags) => {
             if (!this._marks.bind(window, tags))
                 return false;
@@ -108,7 +107,7 @@ export class WindowContexts {
         this._containers = new WeakSet();
         if (paused)
             this._switcher.resume(paused.windows, global.get_window_actors().map(actor => actor.meta_window));
-        if (paused?.inherited)
+        if (paused?.inherited || (paused && paused.manual !== this._selection.manual))
             this._save();
         this._stopWatching = watchSessionEnd(ending => {
             this._selection.ending = ending;
@@ -163,7 +162,7 @@ export class WindowContexts {
         if (!saved)
             throw new Error('No readable checkpoint. The original files were kept.');
         if (this._switcher.empty && !this._selection.manual)
-            this._selection.manual = saved.manual;
+            this._selection.restore(saved.manual);
         const count = this._switcher.recover(saved.windows, this._selection.target);
         this._applyContext();
         const skipped = saved.deferred.length ? ' Unsupported records remain in the original session.' : '';
@@ -174,61 +173,74 @@ export class WindowContexts {
     destroy() {
         this._restoreNotice?.destroy();
         this._stopWatching();
-        this._store?.flush();
+        // Keep a temporary copy only if Level 0 cannot rely on disk.
+        const unsaved = this._store?.flush() ? null : {...this.snapshot(), inherited: true};
         this._owner.destroy();
         this._owner = null;
         this._clear();
         this._switcher.destroy();
+        return unsaved;
     }
 
     update(events, minute) {
         this._minute = minute;
         // Loading the calendar after a reload is not a gap between events.
-        if (!events && !this._selection.manual)
+        if (!events && this._selection.following)
             return;
         this._selection.update(events ?? [], minute);
         this._applyContext();
     }
 
-    get pinned() {
-        return !!this._selection.manual?.key;
+    get multiple() {
+        return this._selection.multiple;
+    }
+
+    setMultiple(multiple) {
+        this._selection.multiple = multiple;
+        this._selection.restore(this._selection.manual);
+        this._picker?.close();
+        this._gradient = null;
+        this._save();
     }
 
     get resumeLabel() {
         return withWindowCounts(this._selection.resumeLabel, this._switcher.preview(this._selection.calendar));
     }
 
-    intervalLabel(bar, clickable) {
+    intervalLabel(bar, action) {
         // The ruler clips bars at its edges. Show the original calendar times.
         const event = this._agenda.events.find(item => item.id === bar.id) ?? bar;
-        const label = this._selection.intervalLabel(bar.context, event);
-        if (!clickable)
-            return label;
-        const pin = this._selection.pinFor(bar.context);
-        const target = pin ?? this._selection.calendar;
-        return withWindowCounts(label, this._switcher.preview(target), pin ? null : target?.label);
+        if (!action)
+            return this._selection.intervalLabel(bar.context, event);
+        const {manual, label} = this._selection.plan(bar.context, action);
+        const target = this._selection.targetFor(manual);
+        return withWindowCounts(label ?? this._selection.intervalLabel(bar.context, event),
+            this._switcher.preview(target), manual ? null : contextLabel(target));
     }
 
-    choose(tag) {
+    choose(tag, action) {
         if (this._selection.ending)
             return;
-        this._selection.choose(tag);
+        this._selection.choose(tag, action);
         this._save();
         this._applyContext();
     }
 
     _applyContext() {
-        if (this.pinned && this._selection.alignPin(this._ruler.todayIntervals, this._minute))
+        if (this._selection.pin && this._selection.alignPin(this._ruler.todayIntervals, this._minute))
             this._save();
         this._switcher.switchTo(this._selection.target, this._selection.ending);
-        this._ruler.setPin(this.pinned ? this._selection.current : null);
+        this._ruler.setPin(this._selection.pin);
         this._picker?.update();
         const context = this._selection.current;
-        if (context?.key !== this._context?.key)
+        const tags = contextTags(context);
+        const old = contextTags(this._context);
+        const changed = tags.length !== old.length || tags.some((tag, i) => tag.label !== old[i].label);
+        if (changed)
             this._restoreNotice?.destroy();
-        const gradient = context && tagGradient(context.key, this._agenda.palette);
-        if (context?.label === this._context?.label && this._gradient === gradient &&
-            this._palette === this._agenda.palette)
+        const gradient = tags.flatMap(tag => tagGradient(tag.key, this._agenda.palette));
+        if (!changed && this._palette === this._agenda.palette &&
+            this._gradient?.every((color, i) => color === gradient[i]))
             return;
         this._context = context;
         this._gradient = gradient;
@@ -254,7 +266,7 @@ export class WindowContexts {
             return;
 
         this._picker ??= new ContextPicker(this._owner, this._selection, this._marks, this._agenda,
-            tag => this.choose(tag), this._store, name => this._recover(name));
+            (tag, action) => this.choose(tag, action), this._store, name => this._recover(name));
 
         if (this._context && !this._tints.length)
             this._tints = Main.layoutManager.monitors.map(monitor => overviewTint(monitor, this._gradient));
@@ -326,7 +338,7 @@ export class WindowContexts {
             refresh();
         });
         more.connect('clicked', () => {
-            menu ??= contextMenu(more, window, current, this._marks, this._agenda, refresh);
+            menu ??= contextMenu(more, window, current, this._marks, this._agenda, refresh, this.multiple);
             menu.toggle();
         });
         badge.connect('destroy', () => {
