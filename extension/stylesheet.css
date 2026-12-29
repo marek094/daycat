@@ -24,6 +24,10 @@
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
 }
 
+.daycat-cat:hover {
+    text-shadow: none;
+}
+
 /* Reuse the Shell theme's menu, entry and checkbox colours. */
 .daycat-agenda {
     width: 444px;

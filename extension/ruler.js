@@ -1,3 +1,4 @@
+import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
@@ -9,10 +10,40 @@ import {STEP, digits, intervalAt} from './timeline.js';
 import {IntervalLabel} from './widgets.js';
 
 const {START: LEFT, CENTER} = Clutter.ActorAlign;
+const HOVER_THICKNESS = 7;
 
 function hitsCat(cat, x, y) {
     const left = cat.x + cat.translation_x;
     return cat.visible && x >= left && x < left + cat.width && y >= cat.y && y < cat.y + cat.height;
+}
+
+// Color emoji have no path to stroke. Expand the rendered glyph's alpha
+// by a small disk, then cut out the original so only the rim remains.
+function paintCatOutline(area, cat, radius) {
+    const cr = area.get_context();
+    try {
+        const text = cat.clutter_text;
+        // Clutter's layout is in device pixels, the drawing area in panel units.
+        const scale = text.get_resource_scale();
+        cr.pushGroup();
+        cr.translate(radius + text.x, cat.y + text.y);
+        cr.scale(1 / scale, 1 / scale);
+        PangoCairo.show_layout(cr, text.get_layout());
+        const mask = cr.getGroupTarget();
+        cr.popGroup();
+
+        cr.setSourceRGB(1, 1, 1);
+        for (let y = -radius; y <= radius; y++) {
+            for (let x = -radius; x <= radius; x++) {
+                if (Math.hypot(x, y) <= radius + 0.25)
+                    cr.maskSurface(mask, x, y);
+            }
+        }
+        cr.setOperator(Cairo.Operator.DEST_OUT);
+        cr.maskSurface(mask, 0, 0);
+    } finally {
+        cr.$dispose();
+    }
 }
 
 // The cat moves at subpixel resolution independently of the painted scale.
@@ -58,6 +89,15 @@ export class Ruler {
             this._scale.queue_repaint();
         }, 'changed::click-contexts', () => this.hover(null), this.actor);
 
+        // Apply the same 40% white as interval hover once, after compositing.
+        this._outline = new St.DrawingArea({
+            x_align: LEFT, x_expand: true, y_expand: true,
+            visible: false, reactive: false, opacity: 102,
+        });
+        this._outline.set_pivot_point(0.5, 0.5);
+        this._outline.scale_x = -1;
+        this._outline.connect('repaint', area => paintCatOutline(area, this._cat, HOVER_THICKNESS * this._unit));
+        this.actor.add_child(this._outline);
         this._cat = this._addCat();
         this._ghost = this._addCat();
         this._ghost.hide();
@@ -108,9 +148,15 @@ export class Ruler {
     _move() {
         if (this._now && this.actor.width > 0) {
             // A manual context stays pinned even without a visible interval.
-            this._cat.opacity = this._pin ? 85 : this._now.resting ? 150 : 255;
+            const normal = this._now.resting ? 150 : 255;
+            this._cat.opacity = this._pin ? (this._hoverResume ? 255 : 85) : normal;
             const center = this._unit / 2 + this._now.progress * (this.actor.width - this._unit);
             this._cat.translation_x = center - this._cat.width / 2;
+            if (this._hoverResume) {
+                const radius = HOVER_THICKNESS * this._unit;
+                this._outline.width = this._cat.width + 2 * radius;
+                this._outline.translation_x = this._cat.translation_x - radius;
+            }
             if (this._marked) {
                 const progress = this._midpoint(this._marked);
                 const width = this._ghost.width;
@@ -199,13 +245,27 @@ export class Ruler {
         if (!changed)
             return;
 
+        if (this._hoverResume !== resume) {
+            this._hoverResume = resume;
+            this._outline.visible = resume;
+            // The time cat also wins the click when the two cats overlap.
+            if (resume) {
+                this._cat.add_style_pseudo_class('hover');
+                this.actor.set_child_below_sibling(this._ghost, this._outline);
+            } else {
+                this._cat.remove_style_pseudo_class('hover');
+                this.actor.set_child_above_sibling(this._ghost, this._cat);
+            }
+            this._move();
+        }
+
         if (marker) {
             // The theme paints its inset hover shadow inside a transparent border.
             const node = this._highlight.get_theme_node();
             const padX = 12 * this._unit + node.get_border_width(St.Side.LEFT);
             // Keep the rounded highlight centered even on the outermost lane.
             const room = Math.min(bar.y, this.actor.height - bar.y - bar.height);
-            const padY = Math.min(7 * this._unit, room) + node.get_border_width(St.Side.TOP);
+            const padY = Math.min(HOVER_THICKNESS * this._unit, room) + node.get_border_width(St.Side.TOP);
             const x = Math.max(0, bar.x - padX);
             const right = Math.min(this.actor.width, bar.x + bar.width + padX);
             this._highlight.set_size(right - x, bar.height + 2 * padY);
@@ -225,7 +285,6 @@ export class Ruler {
         }
         this._hovered = slot;
         this._hoverMarker = marker;
-        this._hoverResume = resume;
         this._scale.queue_repaint();
     }
 
