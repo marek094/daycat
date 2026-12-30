@@ -45,6 +45,9 @@ export class Agenda {
         const body = column('daycat-agenda');
         menu.box.add_child(body);
         body.add_child(this._header(uuid));
+        this.reminderBox = column('daycat-reminder');
+        this.reminderBox.hide();
+        body.add_child(this.reminderBox);
         body.add_child(this._times());
         this._timeError = new St.Label({visible: false, style_class: 'daycat-time-error'});
         body.add_child(this._timeError);
@@ -247,10 +250,10 @@ export class Agenda {
         this._calendar.send({op: 'contexts', day: dayKey(this._today)}, callback);
     }
 
-    open(start) {
+    open(start, focusTitle = true) {
         this.start = start;
         this._anchor();
-        this._showDate(this._today);
+        this._showDate(this._today, focusTitle);
     }
 
     close() {
@@ -265,7 +268,7 @@ export class Agenda {
         this._menu.setSourceAlignment((slot - this.range.start + STEP / 2) / this.range.span);
     }
 
-    _showDate(date) {
+    _showDate(date, focusTitle = true) {
         const day = dayKey(date);
         const zone = date.get_timezone().get_identifier();
         this._date = date;
@@ -285,7 +288,7 @@ export class Agenda {
         this._notice.hide();
         this._render();
         this._scroll.vadjustment.value = 0;
-        this._edit(null);
+        this._edit(null, focusTitle);
         this._calendar.send({op: 'watch', day});
     }
 
@@ -370,13 +373,13 @@ export class Agenda {
         });
     }
 
-    _edit(task) {
+    _edit(task, focusTitle = true) {
         this._editing = task;
         this._cancel.visible = !!task;
         this._submitButton.child.icon_name = task ? 'object-select-symbolic' : 'list-add-symbolic';
         this._submitButton.accessible_name = task ? 'Save changes' : 'Add event';
         this._entry.text = task?.text ?? '';
-        this.select(task?.start ?? this.start, false, task?.end ?? this.start + STEP);
+        this.select(task?.start ?? this.start, false, task?.end ?? this.start + STEP, focusTitle);
         this._entry.clutter_text.set_cursor_position(-1);
         this._updateHeader();
     }
@@ -435,6 +438,15 @@ export class Agenda {
             else
                 success(response.saved);
         });
+    }
+
+    get scheduleReady() {
+        return this.eventsLoaded && !this._partial;
+    }
+
+    reschedule(changes, success) {
+        if (this.scheduleReady)
+            this._change({op: 'reschedule', changes}, success);
     }
 
     _saveLocal(tasks) {

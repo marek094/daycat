@@ -90,6 +90,18 @@
 .daycat-row .daycat-when:selected { background-color: rgba(235, 165, 64, 0.21); }
 .daycat-row .daycat-action StIcon { icon-size: 14px; }
 .daycat-notice { padding: 0 6px; }
+.daycat-reminder {
+    background-color: rgba(144, 148, 157, 0.12);
+    border-radius: 12px;
+    padding: 10px;
+    spacing: 5px;
+}
+.daycat-reminder .daycat-action {
+    background-color: rgba(144, 148, 157, 0.16);
+    font-size: 0.93em;
+}
+.daycat-reminder .daycat-action:hover,
+.daycat-reminder .daycat-action:focus { background-color: rgba(144, 148, 157, 0.34); }
 
 .daycat-context {
     color: white;

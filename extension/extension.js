@@ -9,9 +9,10 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import {Agenda} from './agenda.js';
 import {createPalettes} from './colors.js';
 import {ContextClick} from './contexts.js';
+import {SmartNotifications} from './notifications.js';
 import {PanelFit} from './fit.js';
 import {Ruler} from './ruler.js';
-import {TimeRange, dayKey} from './timeline.js';
+import {FULL_DAY, TimeRange, dayKey} from './timeline.js';
 import {Level, migrateUsageLevel} from './usage.js';
 
 const {BUTTON_PRESS, BUTTON_RELEASE, TOUCH_BEGIN, TOUCH_UPDATE, TOUCH_END, TOUCH_CANCEL} = Clutter.EventType;
@@ -68,6 +69,24 @@ export default class Daycat extends Extension {
         });
 
         this._agenda = new Agenda(menu, this.dir, () => this._refresh(), this.uuid);
+        let reviewSlot = null;
+        this._notices = new SmartNotifications(this._agenda, minute => {
+            if (menu.isOpen)
+                return; // Keep any in-progress edit intact.
+            reviewSlot = FULL_DAY.quarter(minute);
+            menu.open();
+            reviewSlot = null;
+        }, () => this._updateNotices());
+        const configureNotices = () => {
+            this._notices.configure(settings);
+            if (!settings.get_boolean('smart-notifications') && this._contexts?.selection.temporary)
+                this._contexts.setTemporary(null);
+            this._updateNotices();
+        };
+        for (const key of ['smart-notifications', 'notification-lead', 'notification-extension',
+            'notification-starts', 'notification-focus'])
+            settings.connectObject(`changed::${key}`, configureNotices, this._button);
+        this._notices.configure(settings);
         // Capture a new quarter before the menu manager handles outside clicks.
         menu.actor.connect('captured-event', (_actor, event) => {
             if (event.type() === BUTTON_PRESS || event.type() === TOUCH_BEGIN) {
@@ -92,6 +111,7 @@ export default class Daycat extends Extension {
         const syncContexts = () => {
             click.cancel();
             this._ruler.hover(null);
+            this._notices.configure(settings);
             this._syncContexts(settings.get_int('usage-level')).catch(error =>
                 console.error('Daycat could not configure window contexts', error));
         };
@@ -104,7 +124,8 @@ export default class Daycat extends Extension {
             click.cancel();
             this._ruler.hover(null);
             if (open)
-                this._agenda.open(this._hit(Clutter.get_current_event())?.slot ?? this._currentSlot);
+                this._agenda.open(reviewSlot ?? this._hit(Clutter.get_current_event())?.slot ?? this._currentSlot,
+                    reviewSlot === null);
             else
                 this._agenda.close();
         });
@@ -154,7 +175,7 @@ export default class Daycat extends Extension {
 
     async _syncContexts(level) {
         // A level change also invalidates any earlier asynchronous startup.
-        const multiple = level === Level.MULTIPLE;
+        const multiple = level >= Level.MULTIPLE;
         const options = this._contextOptions = {controls: level >= Level.CONTROLS, multiple};
         if (level < Level.CONTEXTS) {
             if (this._contexts) {
@@ -163,38 +184,45 @@ export default class Daycat extends Extension {
                 this._unsaved = this._contexts.destroy();
                 this._contexts = null;
                 this._ruler.setPin(null);
-                this._today = null;
             }
+            this._refresh();
             return;
         }
-        if (this._contexts) {
-            if (this._contexts.multiple !== multiple) {
+        if (!this._contexts) {
+            // The indicator and its reminders work without the overview.
+            this._updateNotices();
+            const {WindowContexts, loadContexts} = await import('./overview.js');
+            const {store, snapshot} = await loadContexts();
+            if (this._contextOptions !== options)
+                return;
+            this._contexts = new WindowContexts(this._agenda, this._unsaved ?? snapshot, this.dir,
+                store, this._ruler, multiple);
+            this._contexts.onChange = () => this._updateNotices();
+            this._unsaved = null;
+        } else {
+            if (level < Level.MULTIPLE)
+                this._contexts.selection.temporary = null;
+            if (this._contexts.multiple !== multiple)
                 this._contexts.setMultiple(multiple);
-                this._refresh();
-            }
-            return;
         }
-
-        // The ruler can run independently of overview and WindowKeep APIs.
-        const {WindowContexts, loadContexts} = await import('./overview.js');
-        const {store, snapshot} = await loadContexts();
-        if (this._contextOptions !== options)
-            return;
-        this._contexts = new WindowContexts(this._agenda, this._unsaved ?? snapshot, this.dir,
-            store, this._ruler, multiple);
-        this._unsaved = null;
+        this._contexts.setPanelMode(level === Level.PANEL);
         this._refresh();
     }
 
+    _updateNotices() {
+        this._notices.update(this._day, this._minute, this._contexts);
+    }
+
     _updateContext() {
-        if (!this._contexts)
-            return;
         // Browsing another date or loading an agenda is not a context change.
         // Keep ticking today's last snapshot while another day is on screen.
         const {events, day, eventsLoaded} = this._agenda;
         if (eventsLoaded && day === this._day)
             this._today = events;
-        this._contexts.update(this._today, this._minute);
+        if (this._contexts)
+            this._contexts.update(this._today, this._minute, this._day);
+        else
+            this._updateNotices();
     }
 
     _refresh() {
@@ -207,11 +235,12 @@ export default class Daycat extends Extension {
     }
 
     disable() {
+        this._notices.destroy();
         this._contexts?.destroy();
         this._contexts = this._contextOptions = this._unsaved = null;
         this._button.destroy();
         this._agenda.destroy();
-        this._button = this._ruler = this._fit = this._clock = this._agenda = null;
+        this._button = this._ruler = this._fit = this._clock = this._agenda = this._notices = null;
         this._minute = this._today = null;
         this._range = this._day = this._zone = null;
     }

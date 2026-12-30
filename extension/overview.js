@@ -171,6 +171,7 @@ export class WindowContexts {
     }
 
     destroy() {
+        this._picker?.destroy();
         this._restoreNotice?.destroy();
         this._stopWatching();
         // Keep a temporary copy only if Level 0 cannot rely on disk.
@@ -182,17 +183,56 @@ export class WindowContexts {
         return unsaved;
     }
 
-    update(events, minute) {
+    update(events, minute, day) {
         this._minute = minute;
+        const hold = this._selection.temporary;
+        if (hold && hold.day !== day) {
+            this._selection.temporary = null;
+        } else if (hold?.timer != null && this._agenda.day === day && this._agenda.eventsLoaded) {
+            const timer = this._agenda.pomodoros.find(s => s.active && s.start === hold.timer);
+            if (timer)
+                hold.until = Math.ceil(timer.end);
+            else
+                this._selection.temporary = null;
+        }
         // Loading the calendar after a reload is not a gap between events.
-        if (!events && this._selection.following)
+        if (!events && this._selection.following) {
+            this.onChange?.();
             return;
+        }
         this._selection.update(events ?? [], minute);
         this._applyContext();
     }
 
     get multiple() {
         return this._selection.multiple;
+    }
+
+    get selection() {
+        return this._selection;
+    }
+
+    preview(target) {
+        return this._switcher.preview(target);
+    }
+
+    setTemporary(choice) {
+        this._selection.temporary = choice;
+        this._applyContext();
+    }
+
+    setActions(actions) {
+        this._actions = actions;
+        this._picker?.setActions(actions);
+    }
+
+    setPanelMode(panel) {
+        if (this._panelMode === panel)
+            return;
+        this._panelMode = panel;
+        this._picker?.destroy();
+        this._picker = null;
+        this._sync();
     }
 
     setMultiple(multiple) {
@@ -204,7 +244,9 @@ export class WindowContexts {
     }
 
     get resumeLabel() {
-        return withWindowCounts(this._selection.resumeLabel, this._switcher.preview(this._selection.calendar));
+        const target = this._selection.temporary
+            ? this._selection.targetFor(this._selection.manual) : this._selection.calendar;
+        return withWindowCounts(this._selection.resumeLabel, this._switcher.preview(target));
     }
 
     intervalLabel(bar, action) {
@@ -230,8 +272,9 @@ export class WindowContexts {
         if (this._selection.pin && this._selection.alignPin(this._ruler.todayIntervals, this._minute))
             this._save();
         this._switcher.switchTo(this._selection.target, this._selection.ending);
-        this._ruler.setPin(this._selection.pin);
+        this._ruler.setPin(this._selection.temporary?.hidePin ? null : this._selection.pin);
         this._picker?.update();
+        this.onChange?.();
         const context = this._selection.current;
         const tags = contextTags(context);
         const old = contextTags(this._context);
@@ -262,11 +305,13 @@ export class WindowContexts {
     }
 
     _sync() {
+        if (!this._picker && (this._panelMode || Main.overview.visible)) {
+            this._picker = new ContextPicker(this._panelMode, this._selection, this._marks, this._agenda,
+                (tag, action) => this.choose(tag, action), this._store, name => this._recover(name));
+            this._picker.setActions(this._actions ?? []);
+        }
         if (!Main.overview.visible)
             return;
-
-        this._picker ??= new ContextPicker(this._owner, this._selection, this._marks, this._agenda,
-            (tag, action) => this.choose(tag, action), this._store, name => this._recover(name));
 
         if (this._context && !this._tints.length)
             this._tints = Main.layoutManager.monitors.map(monitor => overviewTint(monitor, this._gradient));

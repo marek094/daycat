@@ -117,6 +117,38 @@ def test():
     print('Calendar integration tests passed')
 
 
+def test_reschedule():
+    day = '2027-01-19'
+    target = send('watch', day)['target']
+    send('create', day, target=target, start=540, end=600, text='Research: Read')
+    first, second = send('create', day, target=target, start=600, end=660, text='Class: Teach')['events']
+
+    def adjust(changes, error=False):
+        return send('reschedule', day, changes=changes, error=error)['events']
+
+    borrow = [dict(first, end=610), dict(second, start=610)]
+    external('new-conflict', '20270119T090500Z', '20270119T091000Z')
+    assert adjust(borrow, error=True)[:2] == [first, second]
+    client.remove_object_sync('new-conflict', None, ECal.ObjModType.ALL, ECal.OperationFlags.NONE, None)
+    changes = adjust(borrow)
+    assert [(e['start'], e['end']) for e in changes] == [(540, 610), (610, 660)]
+    # A stale second event must reject the entire batch before any writes.
+    assert adjust([dict(changes[0], end=620), dict(second, start=620)], error=True) == changes
+    restored = adjust([dict(changes[0], end=600), dict(changes[1], start=600)])
+    assert [(e['start'], e['end']) for e in restored] == [(540, 600), (600, 660)]
+    shift = [dict(restored[0], end=610), dict(restored[1], start=610, end=670)]
+    # Another event appeared after Daycat showed the preview.
+    external('fixed-meeting', '20270119T100500Z', '20270119T110000Z')
+    conflict = adjust(shift, error=True)
+    assert conflict[:2] == restored
+    assert adjust([dict(conflict[2], end=730)], error=True) == conflict
+    client.remove_object_sync('fixed-meeting', None, ECal.ObjModType.ALL, ECal.OperationFlags.NONE, None)
+    shifted = adjust(shift)
+    assert [(e['start'], e['end']) for e in shifted] == [(540, 610), (610, 670)]
+    assert adjust([dict(shifted[1], end=680)])[1]['end'] == 680
+    print('Calendar extension, borrow, postpone and undo passed')
+
+
 def test_contexts():
     # Today plus 29 previous local dates. UTC offset changes during this range.
     send('watch', day='2027-04-15')
@@ -251,6 +283,7 @@ with subprocess.Popen(['/usr/bin/python3', 'extension/calendar.py'], stdin=subpr
                       stdout=subprocess.PIPE, bufsize=0) as helper:
     try:
         test()
+        test_reschedule()
         test_contexts()
         test_live_timers()
         test_pomodoros()

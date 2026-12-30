@@ -129,7 +129,7 @@ function palettePicker(settings) {
 function usageLevels(settings) {
     const group = new Adw.PreferencesGroup({
         title: 'Usage level',
-        description: 'Levels 1–3 can reopen marked windows with WindowKeep. Daycat saves file paths and browser tab URLs locally.',
+        description: 'Levels 1–4 can reopen marked windows with WindowKeep. Daycat saves file paths and browser tab URLs locally.',
     });
     const actions = new Gio.SimpleActionGroup();
     actions.add_action(settings.create_action('usage-level'));
@@ -139,6 +139,7 @@ function usageLevels(settings) {
         [Level.CONTEXTS, 'Window contexts', 'Follow the calendar and switch contexts in the Super overview.'],
         [Level.CONTROLS, 'Indicator controls', 'Click an interval to pin a context or the cat to resume the calendar.'],
         [Level.MULTIPLE, 'Multiple contexts', 'Use several contexts at once. Ctrl-click intervals to add or remove them.'],
+        [Level.PANEL, 'Panel context menu', 'Switch contexts and manage temporary extensions beside Activities.'],
     ]) {
         const radio = new Gtk.CheckButton({
             action_target: new GLib.Variant('i', level),
@@ -154,6 +155,42 @@ function usageLevels(settings) {
     return group;
 }
 
+function notificationSettings(settings, window) {
+    const group = new Adw.PreferencesGroup();
+    const row = new Adw.ExpanderRow({
+        title: 'Smart notifications', show_enable_switch: true,
+    });
+    settings.bind('smart-notifications', row, 'enable-expansion', Gio.SettingsBindFlags.DEFAULT);
+    for (const [key, title, max] of [
+        ['notification-lead', 'Notify before (minutes)', 15],
+        ['notification-extension', 'Quick extension (minutes)', 60],
+    ]) {
+        const spin = Adw.SpinRow.new_with_range(1, max, 1);
+        spin.title = title;
+        settings.bind(key, spin, 'value', Gio.SettingsBindFlags.DEFAULT);
+        row.add_row(spin);
+    }
+    const starts = new Adw.SwitchRow({title: 'Announce event starts'});
+    const focus = new Adw.SwitchRow({title: 'Offer to finish a Pomodoro before switching'});
+    settings.bind('notification-starts', starts, 'active', Gio.SettingsBindFlags.DEFAULT);
+    settings.bind('notification-focus', focus, 'active', Gio.SettingsBindFlags.DEFAULT);
+    row.add_row(starts);
+    row.add_row(focus);
+    const sync = () => {
+        focus.visible = settings.get_int('usage-level') >= Level.CONTEXTS;
+        row.subtitle = focus.visible ? 'Remind me before automatic context switches.' :
+            'Remind me before calendar events end.';
+    };
+    sync();
+    const id = settings.connect('changed::usage-level', sync);
+    window.connect('close-request', () => {
+        settings.disconnect(id);
+        return false;
+    });
+    group.add(row);
+    return group;
+}
+
 export default class DaycatPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         window.set_default_size(540, 770);
@@ -161,6 +198,7 @@ export default class DaycatPreferences extends ExtensionPreferences {
         migrateUsageLevel(settings);
         const page = new Adw.PreferencesPage({title: 'Ruler'});
         page.add(usageLevels(settings));
+        page.add(notificationSettings(settings, window));
         const group = new Adw.PreferencesGroup();
         group.add(hoursRow(settings, window));
         const row = new Adw.ActionRow({

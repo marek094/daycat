@@ -6,6 +6,7 @@ import St from 'gi://St';
 import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 import {CheckBox} from 'resource:///org/gnome/shell/ui/checkBox.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {swatch, tagGradient} from './colors.js';
@@ -136,8 +137,66 @@ function recoveryMenu(menu, store, recover, cancel) {
     });
 }
 
+function attachPanelButton(button) {
+    const panel = Main.panel;
+    const {activities, dateMenu} = panel.statusArea;
+    const slot = activities?.container;
+    const clock = dateMenu?.container;
+    const {container} = button;
+    panel.addToStatusArea('daycat-contexts', button, 0, 'left');
+
+    // Dash to Panel allocates Activities as a standalone bin. Share that
+    // slot so both buttons move together and the ruler measures their width.
+    let pair = null;
+    const unpair = () => {
+        if (!pair)
+            return;
+        pair.remove_child(activities);
+        slot.child = activities;
+        pair.destroy();
+        pair = null;
+    };
+    const place = () => {
+        const parent = slot?.visible && activities.visible && slot.get_parent();
+        if (parent === panel && (pair || slot.child === activities)) {
+            if (!pair) {
+                pair = new St.BoxLayout();
+                container.get_parent().remove_child(container);
+                slot.child = null;
+                pair.add_child(container);
+                pair.add_child(activities);
+                slot.child = pair;
+            }
+            return;
+        }
+
+        // Stock GNOME already uses a box. With Activities hidden, keep
+        // the picker accessible next to the clock or in the right box.
+        const beside = [panel._leftBox, panel._centerBox, panel._rightBox].includes(parent);
+        const box = beside ? parent :
+            clock?.get_parent() === panel._centerBox ? panel._centerBox : panel._rightBox;
+        if (container.get_parent() !== box) {
+            container.get_parent().remove_child(container);
+            unpair();
+            box.add_child(container);
+        }
+        if (beside)
+            box.set_child_below_sibling(container, slot);
+        else
+            box.set_child_at_index(container, box.get_children().indexOf(clock) + 1);
+    };
+    place();
+    slot?.connectObject('parent-set', place, 'notify::visible', place, button);
+    activities?.connectObject('notify::visible', place, button);
+    clock?.connectObject('parent-set', place, button);
+    Main.layoutManager.connectObject('startup-complete', place, button);
+    // Restore Activities on explicit removal only. During Shell shutdown
+    // Clutter is already destroying the entire panel hierarchy.
+    return unpair;
+}
+
 export class ContextPicker {
-    constructor(owner, selection, marks, agenda, select, store, recover) {
+    constructor(inPanel, selection, marks, agenda, select, store, recover) {
         this._selection = selection;
         this._marks = marks;
         this._cancel = new Gio.Cancellable();
@@ -147,20 +206,27 @@ export class ContextPicker {
         content.add_child(this._title);
         this._calendar = new St.Icon({icon_name: 'x-office-calendar-symbolic', y_align: CENTER});
         content.add_child(this._calendar);
-        content.add_child(new St.Icon({icon_name: 'pan-down-symbolic', y_align: CENTER}));
-        const button = new St.Button({
-            can_focus: true, child: content, style_class: 'daycat-context daycat-context-picker',
-        });
-        this._button = button;
-        Main.layoutManager.overviewGroup.add_child(button);
-        const menu = popup(button);
-        this._menu = menu;
+        if (inPanel) {
+            this._title.style = 'max-width: 12em;';
+            this._title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            this._calendar.add_style_class_name('system-status-icon');
+            this._button = new PanelMenu.Button(0.5, 'Daycat contexts');
+            this._button.add_child(content);
+            this._unpair = attachPanelButton(this._button);
+            this._menu = this._button.menu;
+        } else {
+            this._attachToOverview(content);
+        }
+        const menu = this._menu;
         const choose = tag => {
             menu.close();
             select(tag);
         };
         this._follow = menu.addAction('Follow calendar', () => choose(null), 'x-office-calendar-symbolic');
         this._none = menu.addAction(NO_CONTEXT.label, () => choose(NO_CONTEXT), 'view-reveal-symbolic');
+        this._tools = new PopupMenu.PopupMenuSection();
+        this._actionItems = [];
+        menu.addMenuItem(this._tools);
         this._checks = new Map();
         const choices = recent => marks.choices(null, selection.current, [...agenda.events, ...recent], selection.multiple);
         tagList(menu, agenda, choices, tag => {
@@ -192,18 +258,23 @@ export class ContextPicker {
             else
                 this._checks.clear();
         });
-        button.connect('clicked', () => menu.toggle());
-        button.connect('destroy', () => {
-            this._cancel.cancel();
-            menu.destroy();
+        this.update();
+    }
+
+    _attachToOverview(content) {
+        content.add_child(new St.Icon({icon_name: 'pan-down-symbolic', y_align: CENTER}));
+        const button = this._button = new St.Button({
+            can_focus: true, child: content, style_class: 'daycat-context daycat-context-picker',
         });
-        owner.connectObject('destroy', () => button.destroy(), button);
+        Main.layoutManager.overviewGroup.add_child(button);
+        const menu = this._menu = popup(button);
+        button.connect('clicked', () => menu.toggle());
+        button.connect('destroy', () => menu.destroy());
         const place = () => this._place();
         button.connect('notify::allocation', place);
         Main.overview.searchEntry.connectObject('notify::allocation', place, button);
         Main.overview.searchEntry.get_parent().connectObject('notify::allocation', place, button);
         Main.overview.connectObject('shown', place, button);
-        this.update();
     }
 
     _place() {
@@ -225,6 +296,13 @@ export class ContextPicker {
         this._menu.close();
     }
 
+    destroy() {
+        this._cancel.cancel();
+        this.close();
+        this._button.destroy();
+        this._unpair?.();
+    }
+
     update() {
         const {current, manual, following} = this._selection;
         this._title.text = contextLabel(this._selection.target) ?? 'Contexts';
@@ -238,6 +316,24 @@ export class ContextPicker {
                 check.checked = active.has(key);
             this._updateSave();
         }
+    }
+
+    setActions(actions) {
+        // A choice updates the menu synchronously. Shell still owns the
+        // activating item's focus and pointer grab until the menu closes.
+        this._actions = actions;
+        while (this._actionItems.length < actions.length) {
+            const i = this._actionItems.length;
+            this._actionItems.push(this._tools.addAction('', () => {
+                this._menu.close();
+                this._actions[i]?.run();
+            }, 'alarm-symbolic'));
+        }
+        this._actionItems.forEach((item, i) => {
+            item.visible = !!actions[i];
+            if (actions[i])
+                item.label.text = actions[i].label;
+        });
     }
 
     _updateSave() {

@@ -114,14 +114,19 @@ migrateUsageLevel(preferences);
 assertEqual(preferences.get_user_value('usage-level'), null);
 assertEqual(ruler.get_int('usage-level'), Level.CONTROLS);
 const levelKey = schema.get_key('usage-level');
-for (const invalid of [-1, 4])
+for (const invalid of [-1, 5])
     assertEqual(levelKey.range_check(new GLib.Variant('i', invalid)), false);
 const action = preferences.create_action('usage-level');
-for (const level of [0, 3, 1, 2]) {
+for (const level of [0, 3, 4, 1, 2]) {
     action.activate(new GLib.Variant('i', level));
     assertEqual(ruler.get_int('usage-level'), level);
     assertEqual(new Gio.Settings({settings_schema: schema}).get_int('usage-level'), level);
 }
+assertEqual(preferences.get_boolean('smart-notifications'), false);
+assertEqual(preferences.get_boolean('notification-starts'), false);
+assertEqual(preferences.get_boolean('notification-focus'), true);
+assertEqual(preferences.get_int('notification-lead'), 2);
+assertEqual(preferences.get_int('notification-extension'), 10);
 // Old switches are read once, including combinations the new UI no longer offers.
 for (const [contexts, clicks, multiple, expected] of [
     [false, true, true, Level.INDICATOR],

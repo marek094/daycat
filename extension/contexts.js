@@ -24,7 +24,7 @@ export function validTag(key, label) {
         !label.includes('\0') && key === label.toLowerCase();
 }
 
-function group(tags, follow = false) {
+export function group(tags, follow = false) {
     const [primary, ...others] = tags;
     if (!primary)
         return null;
@@ -145,6 +145,9 @@ export function withWindowCounts(label, {close, reopen}, destination = null) {
 export class ContextSelection {
     calendar = null;
     manual = null;
+    // A timed choice overlays the user's saved selection. Only manual is
+    // checkpointed, so a temporary delay can never become a permanent pin.
+    temporary = null;
     ending = false;
 
     constructor(multiple = false, manual = null) {
@@ -153,19 +156,21 @@ export class ContextSelection {
     }
 
     restore(manual) {
+        this.temporary = null;
         if (!this.multiple && manual?.follow)
             manual = null;
         this.manual = !this.multiple && manual?.others ? contextTags(manual)[0] : manual;
     }
 
     get following() {
-        return !this.manual || !!this.manual.follow;
+        const choice = this.temporary?.pin ?? this.manual;
+        return !choice || !!choice.follow;
     }
 
     get pin() {
         // No context pauses the calendar too. Its empty tag list leaves the
         // time cat available for resuming without placing a ghost.
-        return this.ending ? null : this.manual;
+        return this.ending ? null : this.temporary?.pin ?? this.manual;
     }
 
     get current() {
@@ -174,28 +179,33 @@ export class ContextSelection {
     }
 
     get target() {
-        return this.ending ? NO_CONTEXT : this.targetFor(this.manual);
+        return this.ending ? NO_CONTEXT : this.targetFor(this.pin);
     }
 
     // Keep only explicit pins in the checkpoint. Recompute the calendar part
     // on every change so an event can end while the kitties stay in place.
-    targetFor(manual) {
+    targetFor(manual, calendar = this.calendar) {
         if (!manual?.follow)
-            return manual ?? this.calendar;
+            return manual ?? calendar;
         const pins = contextTags(manual);
         const pinned = new Set(pins.map(tag => tag.key));
-        return group([...pins, ...contextTags(this.calendar).filter(tag => !pinned.has(tag.key))]);
+        return group([...pins, ...contextTags(calendar).filter(tag => !pinned.has(tag.key))]);
     }
 
     // Both the hover preview and the click use this plan. Only choose commits it.
     plan(tag, action) {
         const pins = contextTags(this.manual);
+        const following = !this.manual || !!this.manual.follow;
+        if (this.temporary && (!tag || (tag.marker && action !== 'toggle' &&
+            contextTags(this.pin).some(pin => pin.marker === tag.marker) &&
+            !pins.some(pin => pin.marker === tag.marker))))
+            return {manual: this.manual, label: 'End temporary change'};
         if (this.multiple && action === 'check')
-            return {manual: this._checkTag(tag, pins)};
+            return {manual: this._checkTag(tag, pins, following)};
         if (this.multiple && action === 'unpin') {
             // A ghost on a compound event can represent just one of its tags.
             const removed = pins.filter(pin => pin.marker === tag.marker);
-            const manual = group(pins.filter(pin => pin.marker !== tag.marker), this.following);
+            const manual = group(pins.filter(pin => pin.marker !== tag.marker), following);
             return {manual, label: `${contextLabel(group(removed))} · Remove`};
         }
         if (this.multiple && action === 'toggle') {
@@ -203,38 +213,43 @@ export class ContextSelection {
             const keys = new Set(clicked.map(item => item.key));
             const keep = pins.filter(pin => !keys.has(pin.key));
             const remove = pins.length - keep.length === clicked.length;
-            const manual = group(remove ? keep : [...clicked, ...keep], this.following);
+            const manual = group(remove ? keep : [...clicked, ...keep], following);
             return {manual, label: `${contextLabel(tag)} · ${remove ? 'Remove' : 'Add'}`};
         }
         // A normal click selects only this event. Clicking it again resumes.
-        const repeat = !this.following && tag?.marker && contextTags(tag).length === pins.length &&
+        const repeat = !following && tag?.marker && contextTags(tag).length === pins.length &&
             pins.every(pin => pin.marker === tag.marker);
         return {manual: repeat ? null : tag};
     }
 
-    _checkTag(tag, pins) {
+    _checkTag(tag, pins, following) {
         const active = contextTags(this.current);
         if (!active.some(item => item.key === tag.key))
-            return group([tag, ...pins], this.following);
+            return group([tag, ...pins], following);
         // Removing an extra pin leaves the calendar running. Unchecking a
         // scheduled tag explicitly picks the rest, even if the set is empty.
         const keep = item => item.key !== tag.key;
-        if (this.following && !contextKeys(this.calendar).includes(tag.key))
+        if (following && !contextKeys(this.calendar).includes(tag.key))
             return group(pins.filter(keep), true);
         return group(active.filter(keep).map(({eventId, ...pin}) => pin)) ?? NO_CONTEXT;
     }
 
     choose(tag, action) {
         this.manual = this.plan(tag, action).manual;
+        this.temporary = null;
     }
 
     // A pick from the overview has a tag but no occurrence. Once attached,
     // keep the same bar through clock ticks, calendar edits and restarts.
     alignPin(intervals, minute) {
-        const pins = contextTags(this.manual);
+        const pins = contextTags(this.pin);
         const aligned = pins.map(pin => this._nearest(pin, intervals, minute));
         if (aligned.every((pin, index) => pin === pins[index]))
             return false;
+        if (this.temporary) {
+            this.temporary.pin = group(aligned, this.following);
+            return false;
+        }
         this.manual = group(aligned, this.following);
         return true;
     }
@@ -247,6 +262,8 @@ export class ContextSelection {
                 continue;
             if (event.context.marker === pin.marker)
                 return pin;
+            if (pin.eventId && pin.eventId === event.id)
+                return {...pin, marker: event.context.marker};
             // Inside an interval beats an event that just ended. In a gap,
             // prefer the upcoming event when both edges are equally close.
             const gap = minute < event.start ? event.start - minute :
@@ -260,17 +277,21 @@ export class ContextSelection {
     }
 
     update(events, minute) {
+        if (this.temporary && minute >= this.temporary.until)
+            this.temporary = null;
         this.calendar = currentContext(events, minute, this.multiple);
     }
 
     get resumeLabel() {
+        if (this.temporary)
+            return 'End temporary change';
         const action = this.manual?.follow ? 'Calendar only' : 'Resume calendar';
         return this.calendar ? `${contextLabel(this.calendar)} · ${action}` : action;
     }
 
     intervalLabel(context, event) {
         const label = contextLabel(context);
-        const pins = contextTags(this.manual);
+        const pins = contextTags(this.pin);
         const pinned = contextKeys(context).every(key => pins.some(pin =>
             pin.key === key && (!pin.marker || pin.marker === context.marker)));
         if (pinned)

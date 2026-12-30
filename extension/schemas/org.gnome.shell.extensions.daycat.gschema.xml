@@ -51,10 +51,32 @@
       <summary>Show live and recorded sessions from GNOME Pomodoro</summary>
     </key>
     <key name="usage-level" type="i">
-      <range min="0" max="3"/>
+      <range min="0" max="4"/>
       <default>2</default>
       <summary>Usage level</summary>
-      <description>0 shows the indicator, 1 adds window contexts, 2 adds indicator controls, and 3 supports multiple active contexts.</description>
+      <description>0 shows the indicator, 1 adds window contexts, 2 adds ruler controls, 3 allows multiple contexts and 4 moves the selector to the panel.</description>
+    </key>
+    <key name="smart-notifications" type="b">
+      <default>false</default>
+      <summary>Show upcoming events or context switches</summary>
+    </key>
+    <key name="notification-lead" type="i">
+      <range min="1" max="15"/>
+      <default>2</default>
+      <summary>Minutes before an event ends or a context changes</summary>
+    </key>
+    <key name="notification-extension" type="i">
+      <range min="1" max="60"/>
+      <default>10</default>
+      <summary>Minutes to extend from the scheduled time</summary>
+    </key>
+    <key name="notification-starts" type="b">
+      <default>false</default>
+      <summary>Announce event starts</summary>
+    </key>
+    <key name="notification-focus" type="b">
+      <default>true</default>
+      <summary>Offer to finish a running Pomodoro before switching</summary>
     </key>
     <!-- Kept to read preferences from versions with separate switches. -->
     <key name="usage-level-migrated" type="b">

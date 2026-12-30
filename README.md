@@ -14,6 +14,23 @@ A daily timeline for the GNOME Shell top bar.
 | **1 · Window contexts** | Group windows by [calendar tag](#window-contexts-guide). Follow your calendar or switch with **Super → 🐈**. Ruler clicks still open the agenda. |
 | **2 · Indicator controls** (default) | Click a tagged interval to pin its context. Click [either cat](#reading-the-cats) to resume the calendar. |
 | **3 · Multiple contexts** | Follow overlapping events, check [several contexts](#multiple-contexts) in the overview or **Ctrl-click** intervals to add kitties. |
+| **4 · Panel context menu** | Move the context selector beside Activities. Switch contexts and manage temporary changes directly from the panel. |
+
+### Smart notifications
+
+Turn on **⚙ → Smart notifications** for a reminder **2 minutes** ahead. Adjust the lead time and the **10-minute** extension there. Event start announcements are optional. GNOME’s Do Not Disturb setting applies.
+
+| Level | Reminder and actions |
+| --- | --- |
+| **0** | An event is ending. Click to review calendar changes. |
+| **1** | A context switch is coming. Preview window counts, **Stay 10 min**, **Switch now** or **Finish Pomodoro** if a timer is running past the switch. |
+| **2** | A ghost cat marks a temporary choice. Click the time cat to resume early. |
+| **3** | **Keep both** lets the next context start on time. A kitty keeps the outgoing context open temporarily. |
+| **4** | The same actions are also in the panel menu. |
+
+With **Follow calendar**, a 10-minute delay at 14:00 ends at 14:10, even if you click at 13:58. Daycat resumes the live schedule and keeps your extra pins. Temporary actions leave calendar times unchanged and expire on restart. A manual selection or **No context** silences switch reminders.
+
+Click the notification to review new times in the agenda. **Extend** uses free time. **Borrow** starts the next event later and keeps its end time. **Extend and postpone** moves the entire next event. **Undo calendar change** reverses the last change while the events are unchanged. Only writable, standalone events created in Daycat on the same calendar are eligible. Meetings and recurring events stay untouched.
 
 ## Features
 
@@ -155,7 +172,7 @@ If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out 
 ### Try two contexts
 
 1. In GNOME Calendar, create `Research: Read paper` and `Teaching: Prepare class` as timed events today. Leave categories blank so Daycat uses the text before the colon. The first category takes priority if you set one. Tags ignore capitalization.
-2. Press **Super**, click **🐈** beside Search and choose **Research**. The overview takes on the tag’s color.
+2. Choose **Research** from **Super → 🐈** or the panel menu at Level 4. The overview takes on the tag’s color.
 3. Hover over a window and click **+ 🐈 Research** beside **×**. A checkmark means it belongs to Research. Click again to remove it, or use **▾** to share it with Teaching. The menu includes tags from the last 30 days.
 
 | Choose a context | Mark a window or share it |
@@ -166,7 +183,7 @@ If WindowKeep doesn’t appear in GNOME Extensions, save your work and sign out 
 
 ### Reading the cats
 
-The ruler controls below are available at **Levels 2 and 3**. At Level 1, use **Super → 🐈** to switch.
+The ruler controls below are available at **Levels 2–4**. At Level 1, use **Super → 🐈** to switch.
 
 **The orange cat shows the time.** Here, **Follow calendar** has selected Teaching. Outside your displayed hours, the cat rests at the nearest end of the ruler.
 
@@ -190,7 +207,7 @@ When you pin a tag from **Super → 🐈**, the ghost appears on the nearest mat
 
 ### How contexts work
 
-Daycat remembers your choice across restarts and logins. Press **Super → 🐈** to change it.
+Daycat remembers your choice across restarts and logins. Use **Super → 🐈** or the Level 4 panel menu to change it.
 
 | Choice | What happens |
 | --- | --- |
@@ -204,9 +221,9 @@ Choose **Level 0** to pause switching and hide the controls. Daycat leaves windo
 
 ### Multiple contexts
 
-At **Level 3**, the yellow cat follows **all** overlapping tagged events. You can also give one event several tags, as in `HomInd+DaycatDev: Review`. Leave its calendar category blank.
+At **Levels 3 and 4**, the yellow cat follows **all** overlapping tagged events. You can also give one event several tags, as in `HomInd+DaycatDev: Review`. Leave its calendar category blank.
 
-Press **Super → 🐈** to see all active tags. Check a tag to add it. Unchecking a scheduled tag switches to a manual selection of the remaining tags. Unchecking the last tag selects **No context**.
+Open the context menu to see all active tags. Check a tag to add it. Unchecking a scheduled tag switches to a manual selection of the remaining tags. Unchecking the last tag selects **No context**.
 
 ![The overview menu following DaycatDev and HomInd together](docs/contexts/multiple.png)
 

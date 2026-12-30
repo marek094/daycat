@@ -3,6 +3,8 @@ import GLib from 'gi://GLib';
 import {ContextSelection, NO_CONTEXT, WindowMarks} from '../extension/contexts.js';
 import {watchSessionEnd} from '../extension/sessionEnd.js';
 import {WindowSwitcher} from '../extension/switcher.js';
+import {reminder} from '../extension/transitions.js';
+import {Level} from '../extension/usage.js';
 
 function check(value, message) {
     if (!value)
@@ -78,6 +80,32 @@ function fixture() {
     }
     switcher.switchTo(a);
     return {backend, switcher, marks, makeWindow, closes, opens, errors, reports};
+}
+
+{
+    const {switcher, makeWindow, closes} = fixture();
+    const events = [
+        {id: 'paper', start: 540, end: 600, text: 'Work: Write'},
+        {id: 'class', start: 600, end: 660, text: 'Study: Read'},
+    ];
+    const contexts = new ContextSelection(true);
+    const work = makeWindow(a);
+    makeWindow(a, b);
+    makeWindow();
+    await flush(); // Wait for the marked windows' first layout snapshots.
+    contexts.update(events, 598);
+    const plan = reminder(events, 598, contexts, {level: Level.PANEL, lead: 2, extension: 10});
+    check(switcher.preview(plan.next).close === 1, 'Preview excludes shared and unmarked windows');
+    contexts.temporary = plan.actions.find(action => action.id === 'both');
+    contexts.update(events, 600);
+    switcher.switchTo(contexts.target);
+    await flush();
+    check(!closes.length, 'Keep both retains the outgoing windows during the extension');
+    contexts.update(events, 610);
+    switcher.switchTo(contexts.target);
+    await flush();
+    check(closes.length === 1 && closes[0] === work, 'Only the exclusively outgoing window closes on expiry');
+    switcher.destroy();
 }
 
 {

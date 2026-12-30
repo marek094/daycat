@@ -1,5 +1,5 @@
 // Each level includes the controls of the previous level.
-export const Level = Object.freeze({INDICATOR: 0, CONTEXTS: 1, CONTROLS: 2, MULTIPLE: 3});
+export const Level = Object.freeze({INDICATOR: 0, CONTEXTS: 1, CONTROLS: 2, MULTIPLE: 3, PANEL: 4});
 
 export function migrateUsageLevel(settings) {
     if (settings.get_boolean('usage-level-migrated'))

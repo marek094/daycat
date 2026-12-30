@@ -23,6 +23,7 @@ test: pack
 	G_DEBUG=fatal-warnings GSETTINGS_BACKEND=memory DAYCAT_DIR=build/test gjs -m tests/tasks.js
 	gjs -m tests/timeline.js
 	gjs -m tests/contexts.js
+	gjs -m tests/transitions.js
 	gjs -m tests/contextState.js
 	gjs -m tests/switcher.js
 	gjs -m tests/windowState.js

@@ -196,7 +196,7 @@ class Calendar:
                 key = json.dumps([source, uid, rid.get_value_as_string() if rid else ''])
                 editable = (not client.is_readonly() and standalone(component)
                             and valid_times(a, b))
-                events.append(dict(id=key, start=max(0, a), end=min(1440, b),
+                events.append(dict(id=key, source=source, start=max(0, a), end=min(1440, b),
                                    category=category(component),
                                    text=component.get_summary() or 'Untitled event',
                                    version=version(component) if editable else None))
@@ -215,10 +215,56 @@ class Calendar:
         name = default.get_display_name() if self.target else None
         return dict(day=str(self.day), events=events, target=self.target, name=name, partial=failed)
 
+    def reschedule(self, changes):
+        """Validate the entire preview again, then submit one EDS batch."""
+        snapshot = self.snapshot()
+        if snapshot['partial'] or len(changes) not in (1, 2):
+            raise ValueError('Check that all calendars are available.')
+        events = {e['id']: e for e in snapshot['events']}
+        ids = {change['id'] for change in changes}
+        if len(ids) != len(changes):
+            raise ValueError('Select distinct events.')
+        updates = []
+        source = None
+        previous_end = None
+        for change in changes:
+            saved = events[change['id']]
+            calendar, uid, rid = json.loads(saved['id'])
+            if (rid or not saved['version'] or saved['version'] != change['version']
+                    or (source and source != calendar)):
+                raise ValueError('The schedule changed. Review the times again.')
+            source = calendar
+            start, end = change['start'], change['end']
+            _, begin, finish = interval(self.day, dict(start=start, end=end, text=saved['text']))
+            if previous_end is not None and start != previous_end:
+                raise ValueError('Check the new times.')
+            previous_end = end
+            for other in events.values():
+                if other['id'] in ids:
+                    continue
+                # Only test newly occupied minutes. Existing overlaps outside
+                # the edit should not prevent shrinking or undoing a block.
+                left, right = max(start, other['start']), min(end, other['end'])
+                if left < right and (left < saved['start'] or right > saved['end']):
+                    raise ValueError('Another calendar event now occupies that time.')
+            client = self.clients[source]
+            _, event = client.get_object_sync(uid, None, None)
+            if not standalone(event) or version(event) != saved['version']:
+                raise ValueError('This event changed. Select it again.')
+            event.set_dtstart(begin)
+            event.set_dtend(finish)
+            event.set_dtstamp(ICal.Time.new_current_with_zone(UTC))
+            event.set_sequence(event.get_sequence() + 1)
+            updates.append(event)
+        if not client.modify_objects_sync(updates, ECal.ObjModType.ALL, FLAGS, None):
+            raise ValueError('Calendar could not update the schedule.')
+
     def change(self, request):
         if request['day'] != str(self.day):
             raise ValueError('Select the date again.')
         op = request['op']
+        if op == 'reschedule':
+            return self.reschedule(request['changes'])
         if op == 'undo':
             if not self.deleted:
                 raise ValueError('There is no event to restore.')
